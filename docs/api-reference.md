@@ -40,11 +40,11 @@ Methods:
 - `CircuitGraph.add_subcircuit(subckt_string)`: appends an opaque `.SUBCKT ... .ENDS` block.
 - `CircuitGraph.compile_body()`: returns `NetlistBody` without analysis directives or `.END`.
 - `CircuitGraph.compile_project(name, simulation_directives, output_specs=())`: returns an `XyceProject` by appending directive strings or `to_spice()` specs and a package-owned `.END`.
-- `CircuitGraph.simulate(analysis_cmd, *, print_vars=None, inplace=False, output_specs=None, keep_run_dir=False, timeout=None)`: runs `.OP`, `.TRAN`, `.AC`, or `.DC` and returns `SolveResult`.
-- `CircuitGraph.simulate_op(print_vars=None, inplace=False, output_specs=None, keep_run_dir=False, timeout=None)`: convenience wrapper for `.OP`.
-- `CircuitGraph.simulate_transient(step, stop, start="0", print_vars=None, inplace=False, output_specs=None, keep_run_dir=False, timeout=None)`: convenience wrapper for `.TRAN`.
-- `CircuitGraph.simulate_ac(sweep_type, points, start_freq, stop_freq, print_vars=None, output_specs=None, keep_run_dir=False, timeout=None)`: convenience wrapper for `.AC`.
-- `CircuitGraph.simulate_dc(source_name, start, stop, step, print_vars=None, output_specs=None, keep_run_dir=False, timeout=None)`: convenience wrapper for `.DC`.
+- `CircuitGraph.simulate(analysis_cmd, *args, print_vars=None, inplace=False, output_specs=None, keep_run_dir=False, timeout=None)`: runs `.OP`, `.TRAN`, `.AC`, or `.DC` and returns `SolveResult`.
+- `CircuitGraph.simulate_op(print_vars=None, inplace=False, output_specs=None, keep_run_dir=False, *, timeout=None)`: convenience wrapper for `.OP`.
+- `CircuitGraph.simulate_transient(step, stop, start="0", print_vars=None, inplace=False, output_specs=None, keep_run_dir=False, *, timeout=None)`: convenience wrapper for `.TRAN`.
+- `CircuitGraph.simulate_ac(sweep_type, points, start_freq, stop_freq, print_vars=None, output_specs=None, keep_run_dir=False, *, timeout=None)`: convenience wrapper for `.AC`.
+- `CircuitGraph.simulate_dc(source_name, start, stop, step, print_vars=None, output_specs=None, keep_run_dir=False, *, timeout=None)`: convenience wrapper for `.DC`.
 
 Important behavior:
 - Exactly one ground node is required before compilation.
