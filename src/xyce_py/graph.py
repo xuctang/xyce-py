@@ -301,6 +301,7 @@ class CircuitGraph:
         inplace: bool = False,
         output_specs: Iterable[OutputSpec] | None = None,
         keep_run_dir: bool = False,
+        *,
         timeout: float | None = None,
     ) -> SolveResult:
         return self.simulate(
@@ -321,6 +322,7 @@ class CircuitGraph:
         inplace: bool = False,
         output_specs: Iterable[OutputSpec] | None = None,
         keep_run_dir: bool = False,
+        *,
         timeout: float | None = None,
     ) -> SolveResult:
         step = _validate_non_empty_string(step, "step")
@@ -347,6 +349,7 @@ class CircuitGraph:
         print_vars: list[str] | None = None,
         output_specs: Iterable[OutputSpec] | None = None,
         keep_run_dir: bool = False,
+        *,
         timeout: float | None = None,
     ) -> SolveResult:
         sweep_type = _validate_non_empty_string(sweep_type, "sweep_type")
@@ -371,6 +374,7 @@ class CircuitGraph:
         print_vars: list[str] | None = None,
         output_specs: Iterable[OutputSpec] | None = None,
         keep_run_dir: bool = False,
+        *,
         timeout: float | None = None,
     ) -> SolveResult:
         source_name = _validate_non_empty_string(source_name, "source_name")
