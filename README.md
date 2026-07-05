@@ -206,6 +206,8 @@ result = graph.simulate_dc("V_supply", "0", "5", "0.5")
 
 You can also call `graph.simulate(".OP")`, `graph.simulate(".TRAN ...")`,
 `graph.simulate(".AC ...")`, or `graph.simulate(".DC ...")` directly.
+Pass `timeout=<seconds>` to bound the external Xyce subprocess explicitly; the
+default `None` leaves execution unbounded.
 
 For advanced Xyce analyses, keep `simulate()` on its strict helper path and
 compile the graph into a project with configurable Xyce feature specs:
@@ -480,10 +482,23 @@ Install test dependencies:
 python -m pip install -e '.[test]'
 ```
 
+Install test and static-analysis dependencies:
+
+```bash
+python -m pip install -e '.[test,quality]'
+```
+
 Run the full test suite:
 
 ```bash
 pytest
+```
+
+Run static analysis:
+
+```bash
+python -m mypy src/xyce_py
+python -m ruff check src tests
 ```
 
 Real-Xyce tests are marked with `@pytest.mark.xyce` and are skipped only when

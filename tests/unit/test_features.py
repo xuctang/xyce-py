@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
 from pathlib import Path
+import subprocess
 import sys
 
 import pytest
@@ -285,6 +286,30 @@ def test_workflow_spec_raises_structured_error_for_failed_command(tmp_path):
     assert exc_info.value.returncode == 7
     assert "bad" in exc_info.value.stderr
     assert exc_info.value.working_dir == tmp_path.resolve()
+
+
+def test_workflow_spec_raises_structured_error_for_timeout(monkeypatch, tmp_path):
+    def _fake_run(*args, **kwargs):
+        assert kwargs["timeout"] == 2.5
+        raise subprocess.TimeoutExpired(
+            cmd=["tool"],
+            timeout=2.5,
+            output="partial out",
+            stderr="partial err",
+        )
+
+    monkeypatch.setattr("xyce_py.features.subprocess.run", _fake_run)
+    workflow = XyceWorkflowSpec("tool", ["arg"], working_dir=tmp_path)
+
+    with pytest.raises(XyceWorkflowError, match="timed out") as exc_info:
+        workflow.run(timeout=2.5)
+
+    assert exc_info.value.command == ("tool", "arg")
+    assert exc_info.value.returncode is None
+    assert exc_info.value.stdout == "partial out"
+    assert exc_info.value.stderr == "partial err"
+    assert exc_info.value.working_dir == tmp_path.resolve()
+    assert exc_info.value.elapsed_sec >= 0
 
 
 def test_workflow_spec_rejects_missing_working_dir_and_missing_expected_output(tmp_path):

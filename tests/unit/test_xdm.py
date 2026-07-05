@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import subprocess
 import sys
 from textwrap import dedent
 
@@ -84,6 +85,29 @@ def test_xdm_translator_raises_structured_error_for_failed_translation(tmp_path)
     assert caught.value.returncode == 7
     assert caught.value.stderr == "bad input\n"
     assert caught.value.working_dir == tmp_path.resolve()
+
+
+def test_xdm_translator_raises_structured_error_for_timeout(monkeypatch, tmp_path):
+    def _fake_run(*args, **kwargs):
+        assert kwargs["timeout"] == 1.25
+        raise subprocess.TimeoutExpired(
+            cmd=["xdm"],
+            timeout=1.25,
+            output="partial out",
+            stderr="partial err",
+        )
+
+    monkeypatch.setattr("xyce_py.xdm.subprocess.run", _fake_run)
+
+    with pytest.raises(XdmTranslationError, match="timed out") as caught:
+        XdmTranslator("xdm").run(["source.sp"], working_dir=tmp_path, timeout=1.25)
+
+    assert caught.value.command == ("xdm", "source.sp")
+    assert caught.value.returncode is None
+    assert caught.value.stdout == "partial out"
+    assert caught.value.stderr == "partial err"
+    assert caught.value.working_dir == tmp_path.resolve()
+    assert caught.value.elapsed_sec >= 0
 
 
 def test_xdm_translator_rejects_missing_expected_output(tmp_path):

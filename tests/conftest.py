@@ -13,8 +13,11 @@ from xyce_py.models import Capacitor, Resistor, VoltageSource
 
 
 def _xyce_available() -> bool:
-    known_path = Path("/usr/local/XyceNF_7.10/bin/Xyce")
-    return known_path.exists() or shutil.which("Xyce") is not None
+    xyce_path = find_xyce_executable()
+    resolved_path = Path(xyce_path)
+    if resolved_path.is_absolute():
+        return resolved_path.exists()
+    return shutil.which(xyce_path) is not None
 
 
 @pytest.fixture

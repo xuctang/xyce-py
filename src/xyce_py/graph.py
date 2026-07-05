@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Hashable, Iterable, Mapping
 from pathlib import Path
 import time
+from typing import cast
 import warnings
 
 import networkx as nx
@@ -10,7 +11,7 @@ import networkx as nx
 from ._validation import validate_non_empty_string as _validate_non_empty_string
 from ._solutions import node_voltage_updates_from_waveforms
 from .compiler import NetlistBody, NetlistCompiler
-from .directives import MeasureDirective, OptionsDirective, ParameterDirective, PrintDirective
+from .directives import DirectiveValue, MeasureDirective, OptionsDirective, ParameterDirective, PrintDirective
 from .engine import run_xyce_netlist, find_xyce_executable
 from .models import CircuitElement, NTerminalDevice, SolveResult
 from .netlists import XyceProject
@@ -37,10 +38,22 @@ def _normalize_solver_params(
 
     normalized_params: dict[str, dict[str, str]] = {}
     for package, values in solver_params.items():
-        directive = OptionsDirective(package, values)
+        if not isinstance(values, Mapping):
+            raise TypeError("solver_params values must be mappings of option names to values.")
+        directive_values: dict[str, DirectiveValue] = {}
+        for option_name, option_value in values.items():
+            if not isinstance(option_name, str):
+                raise TypeError("solver_params option names must be strings.")
+            if (
+                isinstance(option_value, bool)
+                or not isinstance(option_value, (str, int, float))
+            ):
+                raise TypeError("solver_params option values must be strings or numeric values.")
+            directive_values[option_name] = option_value
+        directive = OptionsDirective(package, directive_values)
         if directive.package in normalized_params:
             raise ValueError(f"Duplicate solver option package: {directive.package!r}.")
-        normalized_params[directive.package] = dict(directive.values)
+        normalized_params[directive.package] = cast(dict[str, str], dict(directive.values))
     return normalized_params
 
 
@@ -92,7 +105,7 @@ class CircuitGraph:
         base_out_dir: str = "_xyce_runs",
         solver_params: Mapping[str, Mapping[str, object]] | None = None,
     ):
-        self.G = nx.MultiDiGraph()
+        self.G: nx.MultiDiGraph = nx.MultiDiGraph()
         self.xyce_path = xyce_path or find_xyce_executable()
         self.base_out_dir = Path(base_out_dir).resolve()
         self.solver_params = _normalize_solver_params(solver_params)
@@ -173,6 +186,8 @@ class CircuitGraph:
         self.spice_directives.append(directive)
 
     def add_parameter(self, name: str, value: object):
+        if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+            raise TypeError("value must be a non-empty string or numeric value.")
         self.spice_directives.append(ParameterDirective(name, value).to_spice())
 
     def add_measurement(self, analysis_type: str, name: str, expression: str):
@@ -216,6 +231,7 @@ class CircuitGraph:
         inplace: bool = False,
         output_specs: Iterable[OutputSpec] | None = None,
         keep_run_dir: bool = False,
+        timeout: float | None = None,
     ) -> SolveResult:
         if not isinstance(keep_run_dir, bool):
             raise TypeError("keep_run_dir must be a boolean.")
@@ -253,6 +269,7 @@ class CircuitGraph:
             csv_name="output.csv",
             run_name=f"simulate_{analysis_type.lower()}_{time.time_ns()}",
             keep_run_dir=keep_run_dir,
+            timeout=timeout,
         )
         outputs = collect_output_artifacts(execution_result.run_dir, normalized_output_specs)
 
@@ -284,6 +301,8 @@ class CircuitGraph:
         inplace: bool = False,
         output_specs: Iterable[OutputSpec] | None = None,
         keep_run_dir: bool = False,
+        *,
+        timeout: float | None = None,
     ) -> SolveResult:
         return self.simulate(
             ".OP",
@@ -291,6 +310,7 @@ class CircuitGraph:
             inplace=inplace,
             output_specs=output_specs,
             keep_run_dir=keep_run_dir,
+            timeout=timeout,
         )
 
     def simulate_transient(
@@ -302,6 +322,8 @@ class CircuitGraph:
         inplace: bool = False,
         output_specs: Iterable[OutputSpec] | None = None,
         keep_run_dir: bool = False,
+        *,
+        timeout: float | None = None,
     ) -> SolveResult:
         step = _validate_non_empty_string(step, "step")
         stop = _validate_non_empty_string(stop, "stop")
@@ -315,6 +337,7 @@ class CircuitGraph:
             inplace=inplace,
             output_specs=output_specs,
             keep_run_dir=keep_run_dir,
+            timeout=timeout,
         )
 
     def simulate_ac(
@@ -326,6 +349,8 @@ class CircuitGraph:
         print_vars: list[str] | None = None,
         output_specs: Iterable[OutputSpec] | None = None,
         keep_run_dir: bool = False,
+        *,
+        timeout: float | None = None,
     ) -> SolveResult:
         sweep_type = _validate_non_empty_string(sweep_type, "sweep_type")
         points = _validate_non_empty_string(points, "points")
@@ -337,6 +362,7 @@ class CircuitGraph:
             inplace=False,
             output_specs=output_specs,
             keep_run_dir=keep_run_dir,
+            timeout=timeout,
         )
 
     def simulate_dc(
@@ -348,6 +374,8 @@ class CircuitGraph:
         print_vars: list[str] | None = None,
         output_specs: Iterable[OutputSpec] | None = None,
         keep_run_dir: bool = False,
+        *,
+        timeout: float | None = None,
     ) -> SolveResult:
         source_name = _validate_non_empty_string(source_name, "source_name")
         start = _validate_non_empty_string(start, "start")
@@ -359,6 +387,7 @@ class CircuitGraph:
             inplace=False,
             output_specs=output_specs,
             keep_run_dir=keep_run_dir,
+            timeout=timeout,
         )
 
     def _validate_topology(self):
@@ -383,8 +412,8 @@ class CircuitGraph:
 
     def _resolve_print_vars(
         self,
-        print_vars: list[str] | None,
-        user_to_spice_node: dict[object, str],
+        print_vars: object,
+        user_to_spice_node: Mapping[object, str],
     ) -> list[str]:
         if print_vars is None:
             default_print_vars = [
@@ -403,7 +432,8 @@ class CircuitGraph:
         analysis_cmd: str,
         legacy_args: tuple[object, ...],
         print_vars: list[str] | None,
-    ) -> tuple[str, str, list[str] | None]:
+    ) -> tuple[str, str, object]:
+        resolved_print_vars: object = print_vars
         if legacy_args:
             if len(legacy_args) > 2:
                 raise TypeError("simulate() accepts at most two deprecated positional arguments.")
@@ -412,20 +442,20 @@ class CircuitGraph:
             if not resolved_analysis_cmd.upper().startswith(f".{legacy_analysis_type}"):
                 raise ValueError(f"analysis_cmd must start with '.{legacy_analysis_type}'.")
             if len(legacy_args) == 2:
-                if print_vars is not None:
+                if resolved_print_vars is not None:
                     raise TypeError("print_vars must be passed once.")
-                print_vars = legacy_args[1]
+                resolved_print_vars = legacy_args[1]
             warnings.warn(
                 "simulate(analysis_type, analysis_cmd, ...) is deprecated; "
                 "use simulate(analysis_cmd, ...) instead.",
                 DeprecationWarning,
                 stacklevel=3,
             )
-            return legacy_analysis_type, resolved_analysis_cmd, print_vars
+            return legacy_analysis_type, resolved_analysis_cmd, resolved_print_vars
 
         resolved_analysis_cmd = _validate_non_empty_string(analysis_cmd, "analysis_cmd").strip()
         analysis_type = self._infer_analysis_type(resolved_analysis_cmd)
-        return analysis_type, resolved_analysis_cmd, print_vars
+        return analysis_type, resolved_analysis_cmd, resolved_print_vars
 
     def _infer_analysis_type(self, analysis_cmd: str) -> str:
         directive_token = analysis_cmd.split(maxsplit=1)[0].upper()

@@ -42,6 +42,11 @@ class NetlistCompiler:
             return None
         return self._expanded_graph.copy()
 
+    def _require_expanded_graph(self) -> nx.MultiDiGraph:
+        if self._expanded_graph is None:
+            raise RuntimeError("Compiler did not produce an expanded graph.")
+        return self._expanded_graph
+
     def compile(self) -> str:
         netlist_lines = list(self.compile_body().lines)
         netlist_lines.append(".END")
@@ -84,9 +89,10 @@ class NetlistCompiler:
 
     def _compile_element_lines(self) -> list[str]:
         spice_lines: list[str] = []
+        expanded_graph = self._require_expanded_graph()
         for source_node, target_node, edge_key, edge_data in self._graph.edges(keys=True, data=True):
             if edge_data.get("is_device_link") is True:
-                self._expanded_graph.add_edge(source_node, target_node, key=edge_key, **edge_data.copy())
+                expanded_graph.add_edge(source_node, target_node, key=edge_key, **edge_data.copy())
                 continue
 
             source_spice_node = self._user_to_spice_node[source_node]
@@ -95,7 +101,7 @@ class NetlistCompiler:
 
             if len(elements) == 1:
                 spice_lines.append(elements[0].to_spice(source_spice_node, target_spice_node))
-                self._expanded_graph.add_edge(source_node, target_node, key=edge_key, **edge_data.copy())
+                expanded_graph.add_edge(source_node, target_node, key=edge_key, **edge_data.copy())
                 continue
 
             expanded_branch_nodes = [source_node]
@@ -103,7 +109,7 @@ class NetlistCompiler:
             for step_index in range(1, len(elements)):
                 hidden_node = f"_INT_{source_spice_node}_{target_spice_node}_{edge_key}_step{step_index}"
                 expanded_branch_nodes.append(hidden_node)
-                self._expanded_graph.add_node(hidden_node, is_hidden=True)
+                expanded_graph.add_node(hidden_node, is_hidden=True)
 
             expanded_branch_nodes.append(target_node)
 
@@ -121,7 +127,7 @@ class NetlistCompiler:
                     else self._user_to_spice_node[end_node]
                 )
                 spice_lines.append(element.to_spice(spice_start, spice_end))
-                self._expanded_graph.add_edge(start_node, end_node, elements=[element])
+                expanded_graph.add_edge(start_node, end_node, elements=[element])
 
         return spice_lines
 

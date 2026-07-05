@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+import shutil
 from types import MappingProxyType
 
 from ._validation import validate_non_empty_string as _validate_non_empty_string
@@ -44,7 +45,14 @@ def _first_csv_output_path(output_specs: tuple[OutputSpec, ...]) -> str:
 def _cleanup_project_artifacts(
     execution: XyceExecutionResult,
     output_specs: tuple[OutputSpec, ...],
+    *,
+    remove_run_dir: bool,
 ) -> None:
+    if remove_run_dir:
+        if execution.run_dir.exists():
+            shutil.rmtree(execution.run_dir)
+        return
+
     artifact_paths = {execution.netlist_path}
     for spec in output_specs:
         output_path = spec.resolve_path(execution.run_dir)
@@ -117,7 +125,7 @@ class XyceProject:
         project_name = name if name is not None else netlist_path.stem
         return cls(
             name=project_name,
-            netlist_content=netlist_path.read_text(),
+            netlist_content=netlist_path.read_text(encoding="utf-8"),
             output_specs=tuple(output_specs),
         )
 
@@ -129,6 +137,7 @@ class XyceProject:
         run_name: str | None = None,
         target_dir: Path | None = None,
         keep_run_dir: bool = True,
+        timeout: float | None = None,
     ) -> XyceProjectResult:
         if run_name is not None:
             run_name = _validate_non_empty_string(run_name, "run_name")
@@ -143,8 +152,13 @@ class XyceProject:
             run_name=run_name or self.name,
             target_dir=target_dir,
             keep_run_dir=True,
+            timeout=timeout,
         )
         outputs = collect_output_artifacts(execution.run_dir, self.output_specs)
         if not keep_run_dir:
-            _cleanup_project_artifacts(execution, self.output_specs)
+            _cleanup_project_artifacts(
+                execution,
+                self.output_specs,
+                remove_run_dir=target_dir is None,
+            )
         return XyceProjectResult(execution=execution, outputs=outputs)

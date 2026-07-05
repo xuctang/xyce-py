@@ -1,0 +1,12 @@
+cff-version: 1.2.0
+message: "If you use xyce-py in research or published work, please cite it using this metadata."
+title: "xyce-py"
+authors:
+  - family-names: "Tang"
+    given-names: "Xuchang"
+version: "1.0.1rc1"
+date-released: "2026-07-05"
+license: "MIT"
+repository-code: "https://github.com/xuctang/xyce-py"
+url: "https://pypi.org/project/xyce-py/"
+abstract: "A Python interface for building Xyce-compatible circuit netlists, running the Sandia Xyce simulator, and loading results into Pandas."

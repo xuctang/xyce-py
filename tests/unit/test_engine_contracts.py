@@ -15,19 +15,25 @@ pytestmark = pytest.mark.unit
 
 
 def _completed_process(*, returncode: int = 0, stdout: str = "stdout", stderr: str = "stderr"):
-    return subprocess.CompletedProcess(args=["Xyce", "circuit.cir"], returncode=returncode, stdout=stdout, stderr=stderr)
+    return subprocess.CompletedProcess(
+        args=["Xyce", "circuit.cir"],
+        returncode=returncode,
+        stdout=stdout,
+        stderr=stderr,
+    )
 
 
 def test_run_xyce_netlist_invokes_subprocess_with_exact_contract(monkeypatch, tmp_path):
     captured: dict[str, object] = {}
 
-    def _fake_run(args, cwd, capture_output, text):
+    def _fake_run(args, cwd, capture_output, text, timeout):
         captured.update(
             {
                 "args": args,
                 "cwd": cwd,
                 "capture_output": capture_output,
                 "text": text,
+                "timeout": timeout,
             }
         )
         (Path(cwd) / "output.csv").write_text("TIME,V(N_1)\n0.0,1.0\n")
@@ -49,13 +55,14 @@ def test_run_xyce_netlist_invokes_subprocess_with_exact_contract(monkeypatch, tm
         "cwd": tmp_path / "contract",
         "capture_output": True,
         "text": True,
+        "timeout": None,
     }
 
 
 def test_run_xyce_netlist_resolves_relative_base_out_dir(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
 
-    def _fake_run(args, cwd, capture_output, text):
+    def _fake_run(args, cwd, capture_output, text, timeout):
         (Path(cwd) / "output.csv").write_text("TIME,V(N_1)\n0.0,1.0\n")
         return _completed_process()
 
@@ -77,7 +84,7 @@ def test_run_xyce_netlist_resolves_relative_base_out_dir(monkeypatch, tmp_path):
 def test_run_xyce_netlist_records_elapsed_subprocess_time(monkeypatch, tmp_path):
     times = iter([100.0, 102.25])
 
-    def _fake_run(args, cwd, capture_output, text):
+    def _fake_run(args, cwd, capture_output, text, timeout):
         (Path(cwd) / "output.csv").write_text("TIME,V(N_1)\n0.0,1.0\n")
         return _completed_process()
 
@@ -113,7 +120,7 @@ def test_run_xyce_netlist_does_not_read_waveforms_after_xyce_failure(monkeypatch
 
 
 def test_run_xyce_netlist_preserves_failure_artifacts_even_when_cleanup_was_requested(monkeypatch, tmp_path):
-    def _fake_run(args, cwd, capture_output, text):
+    def _fake_run(args, cwd, capture_output, text, timeout):
         (Path(cwd) / "output.csv").write_text("TIME,V(N_1)\n0.0,1.0\n")
         return _completed_process(returncode=2, stdout="bad netlist", stderr="details")
 

@@ -6,8 +6,9 @@ from pathlib import Path
 import subprocess
 import time
 from types import MappingProxyType
-from typing import Literal, Union
+from typing import Any, Literal, Protocol, TypeVar, Union, cast
 
+from ._subprocess import normalize_timeout_output
 from ._validation import validate_non_empty_string as _validate_non_empty_string
 from .outputs import (
     OutputArtifact,
@@ -21,6 +22,17 @@ from .outputs import (
 
 ConfigValue = Union[str, int, float]
 ReportKind = Literal["csv", "text"]
+_SpecT = TypeVar("_SpecT")
+
+
+class _SpiceSpec(Protocol):
+    def to_spice(self) -> str:
+        raise NotImplementedError
+
+
+class _OutputSpecProvider(Protocol):
+    def output_spec(self) -> OutputSpec:
+        raise NotImplementedError
 
 
 def _validate_token(value: object, field_name: str) -> str:
@@ -94,7 +106,7 @@ def _normalize_parameters(values: object, field_name: str) -> Mapping[str, str]:
     return MappingProxyType(normalized_values)
 
 
-def _format_parameters(parameters: Mapping[str, str]) -> str:
+def _format_parameters(parameters: Mapping[str, object]) -> str:
     return " ".join(
         f"{parameter_name}={parameter_value}"
         for parameter_name, parameter_value in parameters.items()
@@ -112,7 +124,7 @@ def _normalize_report_kind(value: object) -> ReportKind:
     kind = _validate_token(value, "kind").lower()
     if kind not in {"csv", "text"}:
         raise ValueError("kind must be exactly 'csv' or 'text'.")
-    return kind
+    return cast(ReportKind, kind)
 
 
 def _normalize_boolean(value: object, field_name: str) -> bool:
@@ -121,14 +133,14 @@ def _normalize_boolean(value: object, field_name: str) -> bool:
     return value
 
 
-def _require_mapping(value: object, field_name: str) -> Mapping[str, object]:
+def _require_mapping(value: object, field_name: str) -> Mapping[str, Any]:
     if not isinstance(value, Mapping):
         raise TypeError(f"{field_name} must be a mapping.")
     return value
 
 
 def _reject_unknown_keys(
-    mapping: Mapping[str, object],
+    mapping: Mapping[str, Any],
     allowed_keys: set[str],
     class_name: str,
 ) -> None:
@@ -140,19 +152,22 @@ def _reject_unknown_keys(
 def _normalize_spec_sequence(
     values: object,
     field_name: str,
-    spec_type: type,
-) -> tuple[object, ...]:
+    spec_type: type[_SpecT],
+) -> tuple[_SpecT, ...]:
     if values is None:
         return ()
     if not isinstance(values, (list, tuple)):
         raise TypeError(f"{field_name} must be a list or tuple.")
 
-    normalized_values = []
+    normalized_values: list[_SpecT] = []
     for value in values:
         if isinstance(value, spec_type):
             normalized_values.append(value)
         elif isinstance(value, Mapping):
-            normalized_values.append(spec_type.from_mapping(value))
+            from_mapping = getattr(spec_type, "from_mapping", None)
+            if not callable(from_mapping):
+                raise TypeError(f"{spec_type.__name__} does not provide from_mapping().")
+            normalized_values.append(from_mapping(value))
         else:
             raise TypeError(
                 f"{field_name} items must be {spec_type.__name__} instances or mappings."
@@ -186,7 +201,7 @@ class XyceDirectiveSpec:
         )
 
     @classmethod
-    def from_mapping(cls, mapping: Mapping[str, object]) -> XyceDirectiveSpec:
+    def from_mapping(cls, mapping: object) -> XyceDirectiveSpec:
         mapping = _require_mapping(mapping, cls.__name__)
         _reject_unknown_keys(
             mapping,
@@ -228,7 +243,7 @@ class XyceModelSpec:
         object.__setattr__(self, "parameters", _normalize_parameters(self.parameters, "parameters"))
 
     @classmethod
-    def from_mapping(cls, mapping: Mapping[str, object]) -> XyceModelSpec:
+    def from_mapping(cls, mapping: object) -> XyceModelSpec:
         mapping = _require_mapping(mapping, cls.__name__)
         _reject_unknown_keys(mapping, {"model_name", "model_type", "parameters"}, cls.__name__)
         for required_key in ("model_name", "model_type"):
@@ -271,7 +286,7 @@ class XyceDeviceSpec:
         )
 
     @classmethod
-    def from_mapping(cls, mapping: Mapping[str, object]) -> XyceDeviceSpec:
+    def from_mapping(cls, mapping: object) -> XyceDeviceSpec:
         mapping = _require_mapping(mapping, cls.__name__)
         _reject_unknown_keys(
             mapping,
@@ -334,7 +349,7 @@ class XyceOutputSpec:
         )
 
     @classmethod
-    def from_mapping(cls, mapping: Mapping[str, object]) -> XyceOutputSpec:
+    def from_mapping(cls, mapping: object) -> XyceOutputSpec:
         mapping = _require_mapping(mapping, cls.__name__)
         _reject_unknown_keys(
             mapping,
@@ -393,7 +408,7 @@ class XyceReportSpec:
         object.__setattr__(self, "required", _normalize_boolean(self.required, "required"))
 
     @classmethod
-    def from_mapping(cls, mapping: Mapping[str, object]) -> XyceReportSpec:
+    def from_mapping(cls, mapping: object) -> XyceReportSpec:
         mapping = _require_mapping(mapping, cls.__name__)
         _reject_unknown_keys(mapping, {"name", "path", "kind", "required"}, cls.__name__)
         for required_key in ("name", "path"):
@@ -455,7 +470,7 @@ class XyceWorkflowSpec:
         )
 
     @classmethod
-    def from_mapping(cls, mapping: Mapping[str, object]) -> XyceWorkflowSpec:
+    def from_mapping(cls, mapping: object) -> XyceWorkflowSpec:
         mapping = _require_mapping(mapping, cls.__name__)
         _reject_unknown_keys(
             mapping,
@@ -474,16 +489,31 @@ class XyceWorkflowSpec:
     def to_command(self) -> tuple[str, ...]:
         return (self.executable, *self.arguments)
 
-    def run(self) -> XyceWorkflowResult:
+    def run(self, *, timeout: float | None = None) -> XyceWorkflowResult:
         working_dir = _resolve_working_dir(self.working_dir)
         command = self.to_command()
         started_at = time.perf_counter()
-        completed_process = subprocess.run(
-            list(command),
-            cwd=working_dir,
-            capture_output=True,
-            text=True,
-        )
+        try:
+            completed_process = subprocess.run(
+                list(command),
+                cwd=working_dir,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+            )
+        except subprocess.TimeoutExpired as exc:
+            elapsed_sec = time.perf_counter() - started_at
+            stdout = normalize_timeout_output(exc.stdout)
+            stderr = normalize_timeout_output(exc.stderr)
+            raise XyceWorkflowError(
+                f"Xyce workflow timed out after {exc.timeout} seconds.",
+                command=command,
+                returncode=None,
+                stdout=stdout,
+                stderr=stderr,
+                working_dir=working_dir,
+                elapsed_sec=elapsed_sec,
+            ) from exc
         elapsed_sec = time.perf_counter() - started_at
 
         if completed_process.returncode != 0:
@@ -516,7 +546,7 @@ class XdmWorkflowSpec(XyceWorkflowSpec):
     executable: str = "xdm"
 
     @classmethod
-    def from_mapping(cls, mapping: Mapping[str, object]) -> XdmWorkflowSpec:
+    def from_mapping(cls, mapping: object) -> XdmWorkflowSpec:
         mapping = _require_mapping(mapping, cls.__name__)
         _reject_unknown_keys(
             mapping,
@@ -536,7 +566,7 @@ class AdmsWorkflowSpec(XyceWorkflowSpec):
     executable: str = "admsXml"
 
     @classmethod
-    def from_mapping(cls, mapping: Mapping[str, object]) -> AdmsWorkflowSpec:
+    def from_mapping(cls, mapping: object) -> AdmsWorkflowSpec:
         mapping = _require_mapping(mapping, cls.__name__)
         _reject_unknown_keys(
             mapping,
@@ -600,7 +630,7 @@ class XyceFeatureConfig:
         normalize_output_specs(self.output_specs())
 
     @classmethod
-    def from_mapping(cls, mapping: Mapping[str, object]) -> XyceFeatureConfig:
+    def from_mapping(cls, mapping: object) -> XyceFeatureConfig:
         mapping = _require_mapping(mapping, cls.__name__)
         _reject_unknown_keys(
             mapping,
@@ -626,22 +656,18 @@ class XyceFeatureConfig:
         )
 
     def directive_lines(self) -> tuple[str, ...]:
-        return tuple(
-            spec.to_spice()
-            for spec in (
-                *self.directives,
-                *self.models,
-                *self.devices,
-                *self.analyses,
-                *self.outputs,
-            )
+        specs: tuple[_SpiceSpec, ...] = (
+            *self.directives,
+            *self.models,
+            *self.devices,
+            *self.analyses,
+            *self.outputs,
         )
+        return tuple(spec.to_spice() for spec in specs)
 
     def output_specs(self) -> tuple[OutputSpec, ...]:
-        return tuple(
-            spec.output_spec()
-            for spec in (*self.outputs, *self.reports)
-        )
+        specs: tuple[_OutputSpecProvider, ...] = (*self.outputs, *self.reports)
+        return tuple(spec.output_spec() for spec in specs)
 
 
 def _normalize_workflow_sequence(values: object, field_name: str) -> tuple[XyceWorkflowSpec, ...]:
@@ -650,7 +676,7 @@ def _normalize_workflow_sequence(values: object, field_name: str) -> tuple[XyceW
     if not isinstance(values, (list, tuple)):
         raise TypeError(f"{field_name} must be a list or tuple.")
 
-    normalized_values = []
+    normalized_values: list[XyceWorkflowSpec] = []
     for value in values:
         if isinstance(value, XyceWorkflowSpec):
             normalized_values.append(value)
@@ -678,7 +704,7 @@ class XyceWorkflowError(RuntimeError):
         message: str,
         *,
         command: tuple[str, ...],
-        returncode: int,
+        returncode: int | None,
         stdout: str,
         stderr: str,
         working_dir: Path,

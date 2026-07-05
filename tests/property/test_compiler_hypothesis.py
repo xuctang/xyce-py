@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import string
-
 import networkx as nx
 import pandas as pd
 import pytest

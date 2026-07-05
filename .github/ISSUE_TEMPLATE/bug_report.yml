@@ -1,0 +1,35 @@
+name: Bug report
+description: Report a reproducible xyce-py problem.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: Describe the incorrect behavior and expected behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Reproduction
+      description: Provide the smallest Python snippet or netlist that reproduces the issue.
+      render: python
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Include xyce-py, Python, NetworkX, Pandas, and Xyce versions when relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error output
+      description: Include traceback, Xyce stdout/stderr, or failing command output.
+      render: text
+    validations:
+      required: false

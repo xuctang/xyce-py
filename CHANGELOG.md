@@ -2,6 +2,25 @@
 
 All notable public changes to `xyce-py` are documented here.
 
+## 1.0.1rc1 - 2026-07-05
+
+### Added
+
+- Optional `timeout` controls for Xyce netlist execution, graph simulations,
+  raw projects, sweeps, XDM translation, and configurable external workflows.
+- Static-analysis packaging via the `quality` extra, plus mypy and ruff CI gates.
+- Community metadata files for contributions, conduct, citation, issues, and
+  pull requests.
+
+### Changed
+
+- `keep_run_dir=False` now removes package-created run directories after
+  successful output collection while preserving caller-owned `target_dir`
+  directories.
+- Pinned example-notebook dependencies moved from `requirements.txt` to
+  `constraints/examples.txt`.
+- Package text file I/O now pins UTF-8 encoding.
+
 ## 1.0.0 - 2026-06-13
 
 ### Added

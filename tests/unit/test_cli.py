@@ -75,6 +75,8 @@ def test_cli_run_builds_project_from_file_and_prints_json_summary(monkeypatch, t
             str(tmp_path / "runs"),
             "--run-name",
             "run-1",
+            "--timeout",
+            "3.5",
             "--csv-output",
             "waveforms",
             "out.csv",
@@ -101,6 +103,7 @@ def test_cli_run_builds_project_from_file_and_prints_json_summary(monkeypatch, t
             "run_name": "run-1",
             "target_dir": None,
             "keep_run_dir": True,
+            "timeout": 3.5,
         }
     ]
     assert payload["project"] == "case"
@@ -129,6 +132,7 @@ def test_cli_run_can_discard_run_dir_and_use_target_dir(monkeypatch, tmp_path):
     assert exit_code == 0
     assert fake_project.run_calls[0]["target_dir"] == tmp_path / "exact-run"
     assert fake_project.run_calls[0]["keep_run_dir"] is False
+    assert fake_project.run_calls[0]["timeout"] is None
 
 
 def test_cli_run_returns_xyce_error_code_and_writes_error(monkeypatch, tmp_path, capsys):

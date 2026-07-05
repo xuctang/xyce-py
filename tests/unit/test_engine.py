@@ -14,7 +14,12 @@ pytestmark = pytest.mark.unit
 
 
 def _completed_process(*, returncode: int = 0, stdout: str = "stdout", stderr: str = "stderr"):
-    return subprocess.CompletedProcess(args=["Xyce", "circuit.cir"], returncode=returncode, stdout=stdout, stderr=stderr)
+    return subprocess.CompletedProcess(
+        args=["Xyce", "circuit.cir"],
+        returncode=returncode,
+        stdout=stdout,
+        stderr=stderr,
+    )
 
 
 def test_find_xyce_executable_prefers_known_install_paths(monkeypatch):
@@ -138,7 +143,7 @@ def test_read_waveforms_propagates_parser_errors_for_malformed_csv(tmp_path):
 
 
 def test_run_xyce_netlist_writes_netlist_and_returns_waveforms_stdout_and_stderr(monkeypatch, tmp_path):
-    def _fake_run(args, cwd, capture_output, text):
+    def _fake_run(args, cwd, capture_output, text, timeout):
         (Path(cwd) / "output.csv").write_text("TIME,V(N_1)\n0.0,1.0\n")
         (Path(cwd) / "output.prn").write_text("prn")
         return _completed_process(stdout="ok", stderr="warn")
@@ -160,10 +165,31 @@ def test_run_xyce_netlist_writes_netlist_and_returns_waveforms_stdout_and_stderr
     assert result.stderr == "warn"
 
 
+def test_run_xyce_netlist_passes_timeout_to_subprocess(monkeypatch, tmp_path):
+    captured: dict[str, object] = {}
+
+    def _fake_run(args, cwd, capture_output, text, timeout):
+        captured["timeout"] = timeout
+        (Path(cwd) / "output.csv").write_text("TIME,V(N_1)\n0.0,1.0\n")
+        return _completed_process()
+
+    monkeypatch.setattr(engine.subprocess, "run", _fake_run)
+
+    run_xyce_netlist(
+        xyce_path="Xyce",
+        base_out_dir=tmp_path,
+        netlist_content="* test\n.END\n",
+        csv_name="output.csv",
+        timeout=12.5,
+    )
+
+    assert captured["timeout"] == 12.5
+
+
 def test_run_xyce_netlist_uses_target_dir_over_base_out_dir(monkeypatch, tmp_path):
     target_dir = tmp_path / "custom-target"
 
-    def _fake_run(args, cwd, capture_output, text):
+    def _fake_run(args, cwd, capture_output, text, timeout):
         (Path(cwd) / "output.csv").write_text("TIME,V(N_1)\n0.0,1.0\n")
         return _completed_process()
 
@@ -183,7 +209,7 @@ def test_run_xyce_netlist_uses_target_dir_over_base_out_dir(monkeypatch, tmp_pat
 
 
 def test_run_xyce_netlist_supports_nested_csv_name_paths(monkeypatch, tmp_path):
-    def _fake_run(args, cwd, capture_output, text):
+    def _fake_run(args, cwd, capture_output, text, timeout):
         nested = Path(cwd) / "nested" / "output.csv"
         nested.parent.mkdir(parents=True, exist_ok=True)
         nested.write_text("TIME,V(N_1)\n0.0,1.0\n")
@@ -205,7 +231,7 @@ def test_run_xyce_netlist_supports_nested_csv_name_paths(monkeypatch, tmp_path):
 
 
 def test_run_xyce_netlist_removes_artifacts_when_keep_run_dir_is_false(monkeypatch, tmp_path):
-    def _fake_run(args, cwd, capture_output, text):
+    def _fake_run(args, cwd, capture_output, text, timeout):
         csv_path = Path(cwd) / "nested" / "output.csv"
         csv_path.parent.mkdir(parents=True, exist_ok=True)
         csv_path.write_text("TIME,V(N_1)\n0.0,1.0\n")
@@ -226,10 +252,37 @@ def test_run_xyce_netlist_removes_artifacts_when_keep_run_dir_is_false(monkeypat
     assert not result.netlist_path.exists()
     assert not (result.run_dir / "nested" / "output.csv").exists()
     assert not (result.run_dir / "nested" / "output.prn").exists()
+    assert not result.run_dir.exists()
+
+
+def test_run_xyce_netlist_preserves_target_dir_when_keep_run_dir_is_false(monkeypatch, tmp_path):
+    target_dir = tmp_path / "caller-owned"
+
+    def _fake_run(args, cwd, capture_output, text, timeout):
+        (Path(cwd) / "output.csv").write_text("TIME,V(N_1)\n0.0,1.0\n")
+        (Path(cwd) / "output.prn").write_text("prn")
+        return _completed_process()
+
+    monkeypatch.setattr(engine.subprocess, "run", _fake_run)
+
+    result = run_xyce_netlist(
+        xyce_path="Xyce",
+        base_out_dir=tmp_path / "ignored",
+        target_dir=target_dir,
+        netlist_content="* test\n.END\n",
+        csv_name="output.csv",
+        keep_run_dir=False,
+    )
+
+    assert result.run_dir == target_dir
+    assert target_dir.exists()
+    assert not result.netlist_path.exists()
+    assert not (target_dir / "output.csv").exists()
+    assert not (target_dir / "output.prn").exists()
 
 
 def test_run_xyce_netlist_preserves_artifacts_when_keep_run_dir_is_true(monkeypatch, tmp_path):
-    def _fake_run(args, cwd, capture_output, text):
+    def _fake_run(args, cwd, capture_output, text, timeout):
         (Path(cwd) / "output.csv").write_text("TIME,V(N_1)\n0.0,1.0\n")
         (Path(cwd) / "output.prn").write_text("prn")
         return _completed_process()
@@ -248,6 +301,38 @@ def test_run_xyce_netlist_preserves_artifacts_when_keep_run_dir_is_true(monkeypa
     assert result.netlist_path.exists()
     assert (result.run_dir / "output.csv").exists()
     assert (result.run_dir / "output.prn").exists()
+
+
+def test_run_xyce_netlist_raises_structured_error_on_timeout(monkeypatch, tmp_path):
+    def _fake_run(*args, **kwargs):
+        raise subprocess.TimeoutExpired(
+            cmd=["Xyce", "circuit.cir"],
+            timeout=3.0,
+            output="partial stdout",
+            stderr="partial stderr",
+        )
+
+    monkeypatch.setattr(engine.subprocess, "run", _fake_run)
+
+    with pytest.raises(XyceRunError, match="timed out") as exc_info:
+        run_xyce_netlist(
+            xyce_path="Xyce",
+            base_out_dir=tmp_path,
+            netlist_content="* test\n.END\n",
+            csv_name="output.csv",
+            run_name="timeout",
+            timeout=3.0,
+        )
+
+    error = exc_info.value
+    assert error.returncode is None
+    assert error.stdout == "partial stdout"
+    assert error.stderr == "partial stderr"
+    assert error.run_dir == tmp_path / "timeout"
+    assert error.netlist_path == tmp_path / "timeout" / "circuit.cir"
+    assert error.csv_path == tmp_path / "timeout" / "output.csv"
+    assert error.solve_time_sec is not None
+    assert error.netlist_path.exists()
 
 
 def test_run_xyce_netlist_raises_xyce_run_error_with_full_context_on_nonzero_exit(monkeypatch, tmp_path):
