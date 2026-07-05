@@ -40,11 +40,11 @@ Methods:
 - `CircuitGraph.add_subcircuit(subckt_string)`: appends an opaque `.SUBCKT ... .ENDS` block.
 - `CircuitGraph.compile_body()`: returns `NetlistBody` without analysis directives or `.END`.
 - `CircuitGraph.compile_project(name, simulation_directives, output_specs=())`: returns an `XyceProject` by appending directive strings or `to_spice()` specs and a package-owned `.END`.
-- `CircuitGraph.simulate(analysis_cmd, *, print_vars=None, inplace=False, output_specs=None, keep_run_dir=False)`: runs `.OP`, `.TRAN`, `.AC`, or `.DC` and returns `SolveResult`.
-- `CircuitGraph.simulate_op(print_vars=None, inplace=False, output_specs=None, keep_run_dir=False)`: convenience wrapper for `.OP`.
-- `CircuitGraph.simulate_transient(step, stop, start="0", print_vars=None, inplace=False, output_specs=None, keep_run_dir=False)`: convenience wrapper for `.TRAN`.
-- `CircuitGraph.simulate_ac(sweep_type, points, start_freq, stop_freq, print_vars=None, output_specs=None, keep_run_dir=False)`: convenience wrapper for `.AC`.
-- `CircuitGraph.simulate_dc(source_name, start, stop, step, print_vars=None, output_specs=None, keep_run_dir=False)`: convenience wrapper for `.DC`.
+- `CircuitGraph.simulate(analysis_cmd, *, print_vars=None, inplace=False, output_specs=None, keep_run_dir=False, timeout=None)`: runs `.OP`, `.TRAN`, `.AC`, or `.DC` and returns `SolveResult`.
+- `CircuitGraph.simulate_op(print_vars=None, inplace=False, output_specs=None, keep_run_dir=False, timeout=None)`: convenience wrapper for `.OP`.
+- `CircuitGraph.simulate_transient(step, stop, start="0", print_vars=None, inplace=False, output_specs=None, keep_run_dir=False, timeout=None)`: convenience wrapper for `.TRAN`.
+- `CircuitGraph.simulate_ac(sweep_type, points, start_freq, stop_freq, print_vars=None, output_specs=None, keep_run_dir=False, timeout=None)`: convenience wrapper for `.AC`.
+- `CircuitGraph.simulate_dc(source_name, start, stop, step, print_vars=None, output_specs=None, keep_run_dir=False, timeout=None)`: convenience wrapper for `.DC`.
 
 Important behavior:
 - Exactly one ground node is required before compilation.
@@ -55,7 +55,7 @@ Important behavior:
 Raises:
 - `CircuitTopologyError` for missing ground, multiple grounds, or floating topology.
 - `TypeError` / `ValueError` for invalid Python-side inputs.
-- `XyceRunError` when Xyce exits non-zero.
+- `XyceRunError` when Xyce exits non-zero or times out.
 
 ### `CircuitTopologyError`
 
@@ -341,7 +341,7 @@ Parameters:
 
 Methods:
 - `XyceProject.from_file(path, *, output_specs=(), name=None)`: reads netlist text from a file and returns a project.
-- `XyceProject.run(*, xyce_path=None, base_out_dir="_xyce_runs", run_name=None, target_dir=None, keep_run_dir=True)`: runs Xyce and returns `XyceProjectResult`.
+- `XyceProject.run(*, xyce_path=None, base_out_dir="_xyce_runs", run_name=None, target_dir=None, keep_run_dir=True, timeout=None)`: runs Xyce and returns `XyceProjectResult`.
 
 ### `XyceProjectResult`
 
@@ -601,10 +601,10 @@ Parameters:
 Methods:
 - `XyceWorkflowSpec.from_mapping(mapping)`: constructs from a mapping.
 - `XyceWorkflowSpec.to_command()`: returns `(executable, *arguments)`.
-- `XyceWorkflowSpec.run()`: runs the command without a shell and returns `XyceWorkflowResult`.
+- `XyceWorkflowSpec.run(*, timeout=None)`: runs the command without a shell and returns `XyceWorkflowResult`.
 
 Raises:
-- `XyceWorkflowError` on non-zero exit.
+- `XyceWorkflowError` on non-zero exit or timeout.
 - `FileNotFoundError` for missing required outputs or working directory.
 - `NotADirectoryError` for invalid working directory.
 
@@ -652,7 +652,7 @@ Fields:
 
 ### `XyceWorkflowError`
 
-Raised when `XyceWorkflowSpec.run()` exits non-zero.
+Raised when `XyceWorkflowSpec.run()` exits non-zero or times out.
 
 Attributes:
 - `command`
@@ -672,7 +672,7 @@ Parameters:
 - `xdm_path`: executable path or command name.
 
 Methods:
-- `XdmTranslator.run(arguments, *, working_dir=None, expected_output=None)`: invokes XDM and returns `XdmTranslationResult`.
+- `XdmTranslator.run(arguments, *, working_dir=None, expected_output=None, timeout=None)`: invokes XDM and returns `XdmTranslationResult`.
 
 ### `XdmTranslationResult`
 
@@ -693,7 +693,7 @@ Methods:
 
 ### `XdmTranslationError`
 
-Raised when `XdmTranslator.run()` exits non-zero.
+Raised when `XdmTranslator.run()` exits non-zero or times out.
 
 Attributes:
 - `command`
@@ -751,7 +751,7 @@ Methods:
 - `XyceParameterSweep.from_file(path, *, parameters, output_specs=(), name=None)`: loads sweep netlist text from a file.
 - `XyceParameterSweep.points()`: returns all `SweepPoint` combinations.
 - `XyceParameterSweep.netlist_for_point(point)`: returns netlist text for one point.
-- `XyceParameterSweep.run(*, xyce_path=None, base_out_dir="_xyce_runs", run_name=None, keep_run_dirs=True)`: runs every point and returns `XyceParameterSweepResult`.
+- `XyceParameterSweep.run(*, xyce_path=None, base_out_dir="_xyce_runs", run_name=None, keep_run_dirs=True, timeout=None)`: runs every point and returns `XyceParameterSweepResult`.
 
 ### `XyceParameterSweepResult`
 
@@ -819,7 +819,7 @@ Parameters:
 Methods:
 - `XyceMonteCarloSweep.points()`: returns deterministic sampled `SweepPoint` values.
 - `XyceMonteCarloSweep.netlist_for_point(point)`: returns netlist text for one sampled point.
-- `XyceMonteCarloSweep.run(*, xyce_path=None, base_out_dir="_xyce_runs", run_name=None, keep_run_dirs=True)`: runs every sampled point and returns `XyceParameterSweepResult`.
+- `XyceMonteCarloSweep.run(*, xyce_path=None, base_out_dir="_xyce_runs", run_name=None, keep_run_dirs=True, timeout=None)`: runs every sampled point and returns `XyceParameterSweepResult`.
 
 ## Measurements
 
@@ -870,7 +870,7 @@ layouts under `/usr/local`, Windows `Program Files`, then `PATH`, then returns
 
 ### `run_xyce_netlist`
 
-`run_xyce_netlist(*, xyce_path, base_out_dir, netlist_content, csv_name, run_name="run", target_dir=None, keep_run_dir=False)`
+`run_xyce_netlist(*, xyce_path, base_out_dir, netlist_content, csv_name, run_name="run", target_dir=None, keep_run_dir=False, timeout=None)`
 
 Low-level execution helper used by graph and project runs.
 
@@ -881,13 +881,14 @@ Parameters:
 - `csv_name`: CSV path to read after a successful Xyce run.
 - `run_name`: run directory name under `base_out_dir`.
 - `target_dir`: exact run directory override.
-- `keep_run_dir`: if `False`, removes the generated netlist, CSV, and `.prn` file after reading.
+- `keep_run_dir`: if `False`, removes package-created run directories after reading; caller-owned `target_dir` directories are preserved while known artifacts are removed.
+- `timeout`: optional subprocess timeout in seconds. `None` means no package-imposed timeout.
 
 Returns:
 - `XyceExecutionResult`.
 
 Raises:
-- `XyceRunError` when Xyce exits non-zero.
+- `XyceRunError` when Xyce exits non-zero or times out.
 
 ### `XyceExecutionResult`
 
@@ -905,7 +906,7 @@ Fields:
 
 ### `XyceRunError`
 
-Raised when Xyce exits non-zero.
+Raised when Xyce exits non-zero or times out.
 
 Attributes:
 - `returncode`
@@ -933,6 +934,7 @@ python -m xyce_py run NETLIST
 Options:
 - `--name NAME`: project name.
 - `--xyce-path PATH`: Xyce executable path.
+- `--timeout SECONDS`: optional Xyce subprocess timeout.
 - `--base-out-dir DIR`: base output directory.
 - `--run-name NAME`: run directory name.
 - `--target-dir DIR`: exact run directory.

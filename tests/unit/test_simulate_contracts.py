@@ -181,9 +181,11 @@ def test_simulation_wrapper_passes_output_specs_and_keep_run_dir(build_voltage_d
         "2u",
         output_specs=[],
         keep_run_dir=True,
+        timeout=5.0,
     )
 
     assert calls[0]["keep_run_dir"] is True
+    assert calls[0]["timeout"] == 5.0
     assert result.outputs == {}
 
 

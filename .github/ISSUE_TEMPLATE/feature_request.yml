@@ -1,0 +1,26 @@
+name: Feature request
+description: Propose a scoped xyce-py capability.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: use-case
+    attributes:
+      label: Use case
+      description: Describe the circuit workflow or Xyce feature this would support.
+    validations:
+      required: true
+  - type: textarea
+    id: interface
+    attributes:
+      label: Proposed interface
+      description: Show the Python API, netlist text, or output contract you expect.
+    validations:
+      required: true
+  - type: textarea
+    id: constraints
+    attributes:
+      label: Constraints
+      description: Note compatibility, Xyce-version, output, or validation constraints.
+    validations:
+      required: false

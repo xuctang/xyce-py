@@ -104,6 +104,7 @@ def _run_sweep_points(
     base_out_dir: Path | str,
     run_name: str | None,
     keep_run_dirs: bool,
+    timeout: float | None,
 ) -> XyceParameterSweepResult:
     if run_name is not None:
         run_name = _validate_non_empty_string(run_name, "run_name")
@@ -127,6 +128,7 @@ def _run_sweep_points(
                     base_out_dir=base_out_dir,
                     run_name=point_run_name,
                     keep_run_dir=keep_run_dirs,
+                    timeout=timeout,
                 ),
             )
         )
@@ -269,7 +271,7 @@ class XyceParameterSweep:
         project_name = name if name is not None else netlist_path.stem
         return cls(
             name=project_name,
-            netlist_content=netlist_path.read_text(),
+            netlist_content=netlist_path.read_text(encoding="utf-8"),
             parameters=tuple(parameters),
             output_specs=tuple(output_specs),
         )
@@ -294,6 +296,7 @@ class XyceParameterSweep:
         base_out_dir: Path | str = "_xyce_runs",
         run_name: str | None = None,
         keep_run_dirs: bool = True,
+        timeout: float | None = None,
     ) -> XyceParameterSweepResult:
         return _run_sweep_points(
             name=self.name,
@@ -304,6 +307,7 @@ class XyceParameterSweep:
             base_out_dir=base_out_dir,
             run_name=run_name,
             keep_run_dirs=keep_run_dirs,
+            timeout=timeout,
         )
 
 
@@ -350,7 +354,9 @@ class XyceMonteCarloSweep:
             point_parameters: dict[str, str] = {}
             for parameter in self.parameters:
                 sampled_value = parameter.distribution.sample(rng)
-                point_parameters[parameter.name] = ParameterDirective(parameter.name, sampled_value).value
+                point_parameters[parameter.name] = str(
+                    ParameterDirective(parameter.name, sampled_value).value
+                )
             points.append(SweepPoint(index=index, parameters=point_parameters))
         return tuple(points)
 
@@ -366,6 +372,7 @@ class XyceMonteCarloSweep:
         base_out_dir: Path | str = "_xyce_runs",
         run_name: str | None = None,
         keep_run_dirs: bool = True,
+        timeout: float | None = None,
     ) -> XyceParameterSweepResult:
         return _run_sweep_points(
             name=self.name,
@@ -376,4 +383,5 @@ class XyceMonteCarloSweep:
             base_out_dir=base_out_dir,
             run_name=run_name,
             keep_run_dirs=keep_run_dirs,
+            timeout=timeout,
         )

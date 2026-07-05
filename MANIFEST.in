@@ -1,6 +1,8 @@
+include CODE_OF_CONDUCT.md
 include CHANGELOG.md
+include CITATION.cff
+include CONTRIBUTING.md
 include pytest.ini
-include requirements.txt
 include SECURITY.md
 
 graft constraints

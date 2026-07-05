@@ -78,6 +78,7 @@ def _run_command(args: argparse.Namespace, stdout: TextIO) -> int:
         run_name=args.run_name,
         target_dir=args.target_dir,
         keep_run_dir=not args.discard_run_dir,
+        timeout=args.timeout,
     )
     print(json.dumps(_summarize_result(project, result), sort_keys=True), file=stdout)
     return 0
@@ -94,6 +95,7 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument("--base-out-dir", default="_xyce_runs", help="Base output directory.")
     run_parser.add_argument("--run-name", help="Run directory name under --base-out-dir.")
     run_parser.add_argument("--target-dir", type=Path, help="Exact run directory. Overrides --base-out-dir.")
+    run_parser.add_argument("--timeout", type=float, help="Optional Xyce subprocess timeout in seconds.")
     run_parser.add_argument(
         "--discard-run-dir",
         action="store_true",

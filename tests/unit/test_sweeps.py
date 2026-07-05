@@ -227,6 +227,7 @@ def test_xyce_parameter_sweep_from_file_reads_exact_netlist_content(tmp_path):
 
 def test_xyce_parameter_sweep_run_executes_each_point_through_xyce_project(monkeypatch, tmp_path):
     created_projects: list[dict[str, object]] = []
+    run_kwargs: list[dict[str, object]] = []
 
     class FakeProject:
         def __init__(self, name, netlist_content, output_specs=()):
@@ -242,6 +243,7 @@ def test_xyce_parameter_sweep_run_executes_each_point_through_xyce_project(monke
             )
 
         def run(self, **kwargs):
+            run_kwargs.append(dict(kwargs))
             return _fake_project_result(Path(kwargs["base_out_dir"]) / kwargs["run_name"])
 
     sweep = XyceParameterSweep(
@@ -257,6 +259,7 @@ def test_xyce_parameter_sweep_run_executes_each_point_through_xyce_project(monke
         base_out_dir=tmp_path,
         run_name="batch",
         keep_run_dirs=False,
+        timeout=4.0,
     )
 
     assert [project["name"] for project in created_projects] == ["batch_0000", "batch_0001"]
@@ -265,12 +268,14 @@ def test_xyce_parameter_sweep_run_executes_each_point_through_xyce_project(monke
     assert created_projects[0]["output_specs"] == (OutputSpec.csv("waveforms", "out.csv"),)
     assert [run.point.index for run in result.runs] == [0, 1]
     assert result.run(1).point.parameters["RLOAD"] == "3000.0"
+    assert [kwargs["timeout"] for kwargs in run_kwargs] == [4.0, 4.0]
     with pytest.raises(KeyError):
         result.run(3)
 
 
 def test_xyce_monte_carlo_sweep_run_executes_generated_points_through_xyce_project(monkeypatch, tmp_path):
     created_projects: list[dict[str, object]] = []
+    run_kwargs: list[dict[str, object]] = []
 
     class FakeProject:
         def __init__(self, name, netlist_content, output_specs=()):
@@ -283,6 +288,7 @@ def test_xyce_monte_carlo_sweep_run_executes_generated_points_through_xyce_proje
             )
 
         def run(self, **kwargs):
+            run_kwargs.append(dict(kwargs))
             return _fake_project_result(Path(kwargs["base_out_dir"]) / kwargs["run_name"])
 
     sweep = XyceMonteCarloSweep(
@@ -295,11 +301,12 @@ def test_xyce_monte_carlo_sweep_run_executes_generated_points_through_xyce_proje
     )
     monkeypatch.setattr(sweeps, "XyceProject", FakeProject)
 
-    result = sweep.run(base_out_dir=tmp_path, run_name="mc-run")
+    result = sweep.run(base_out_dir=tmp_path, run_name="mc-run", timeout=6.0)
 
     assert [project["name"] for project in created_projects] == ["mc-run_0000", "mc-run_0001"]
     assert all(".PARAM RLOAD=" in project["netlist_content"] for project in created_projects)
     assert [run.point.index for run in result.runs] == [0, 1]
+    assert [kwargs["timeout"] for kwargs in run_kwargs] == [6.0, 6.0]
 
 
 def test_xyce_parameter_sweep_run_rejects_invalid_run_controls(tmp_path):

@@ -117,7 +117,7 @@ def load_output_artifact(run_dir: Path, spec: OutputSpec) -> OutputArtifact:
         spec=spec,
         path=output_path,
         exists=True,
-        text=output_path.read_text(),
+        text=output_path.read_text(encoding="utf-8"),
     )
 
 

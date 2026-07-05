@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import time
 
+from ._subprocess import normalize_timeout_output
 from ._validation import validate_non_empty_string as _validate_non_empty_string
 
 
@@ -50,7 +51,7 @@ class XdmTranslationResult:
     def translated_netlist_text(self) -> str:
         if self.output_path is None:
             raise ValueError("No expected output path was declared for this translation.")
-        return self.output_path.read_text()
+        return self.output_path.read_text(encoding="utf-8")
 
 
 @dataclass(frozen=True)
@@ -66,19 +67,35 @@ class XdmTranslator:
         *,
         working_dir: Path | str | None = None,
         expected_output: Path | str | None = None,
+        timeout: float | None = None,
     ) -> XdmTranslationResult:
-        arguments = _normalize_arguments(arguments)
+        normalized_arguments = _normalize_arguments(arguments)
         resolved_working_dir = _resolve_working_dir(working_dir)
         output_path = _resolve_expected_output(resolved_working_dir, expected_output)
 
-        command = (self.xdm_path, *arguments)
+        command = (self.xdm_path, *normalized_arguments)
         started_at = time.perf_counter()
-        completed_process = subprocess.run(
-            list(command),
-            cwd=resolved_working_dir,
-            capture_output=True,
-            text=True,
-        )
+        try:
+            completed_process = subprocess.run(
+                list(command),
+                cwd=resolved_working_dir,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+            )
+        except subprocess.TimeoutExpired as exc:
+            elapsed_sec = time.perf_counter() - started_at
+            stdout = normalize_timeout_output(exc.stdout)
+            stderr = normalize_timeout_output(exc.stderr)
+            raise XdmTranslationError(
+                f"XDM timed out after {exc.timeout} seconds.",
+                command=command,
+                returncode=None,
+                stdout=stdout,
+                stderr=stderr,
+                working_dir=resolved_working_dir,
+                elapsed_sec=elapsed_sec,
+            ) from exc
         elapsed_sec = time.perf_counter() - started_at
 
         if completed_process.returncode != 0:
@@ -111,7 +128,7 @@ class XdmTranslationError(RuntimeError):
         message: str,
         *,
         command: tuple[str, ...],
-        returncode: int,
+        returncode: int | None,
         stdout: str,
         stderr: str,
         working_dir: Path,

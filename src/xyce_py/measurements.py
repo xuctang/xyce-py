@@ -55,4 +55,4 @@ def parse_measurements(measurement_text: str) -> Mapping[str, MeasurementResult]
 
 
 def read_measurements(path: Path | str) -> Mapping[str, MeasurementResult]:
-    return parse_measurements(Path(path).read_text())
+    return parse_measurements(Path(path).read_text(encoding="utf-8"))
