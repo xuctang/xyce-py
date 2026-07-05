@@ -150,11 +150,14 @@ def test_built_sdist_includes_public_source_material_without_bloating_wheel():
     sdist_root = next(name for name in sdist_names if name.endswith("/pyproject.toml")).rsplit("/", 1)[0]
     required_sdist_files = {
         "CHANGELOG.md",
+        "CITATION.cff",
+        "CODE_OF_CONDUCT.md",
         "CONTEXT.md",
+        "CONTRIBUTING.md",
         "MANIFEST.in",
         "pytest.ini",
-        "requirements.txt",
         "SECURITY.md",
+        "constraints/examples.txt",
         "constraints/runtime-min.txt",
         "docs/api-reference.md",
         "docs/capability-matrix.md",
@@ -185,8 +188,10 @@ def test_built_sdist_includes_public_source_material_without_bloating_wheel():
     )
     assert not any(name.startswith(wheel_prefixes_to_keep_out) for name in wheel_names)
     assert "CONTEXT.md" not in wheel_names
+    assert "CONTRIBUTING.md" not in wheel_names
     assert "pytest.ini" not in wheel_names
     assert "requirements.txt" not in wheel_names
+    assert "constraints/examples.txt" not in wheel_names
 
     generated_path_markers = (
         "/.github/",

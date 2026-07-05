@@ -107,7 +107,12 @@ def test_xyce_project_run_invokes_engine_with_exact_raw_netlist_and_collects_out
         ),
     )
 
-    result = project.run(xyce_path="/opt/Xyce", base_out_dir=tmp_path, keep_run_dir=True)
+    result = project.run(
+        xyce_path="/opt/Xyce",
+        base_out_dir=tmp_path,
+        keep_run_dir=True,
+        timeout=9.5,
+    )
 
     assert isinstance(result, XyceProjectResult)
     assert captured["xyce_path"] == "/opt/Xyce"
@@ -115,6 +120,7 @@ def test_xyce_project_run_invokes_engine_with_exact_raw_netlist_and_collects_out
     assert captured["csv_name"] == "output.csv"
     assert captured["keep_run_dir"] is True
     assert captured["run_name"] == "raw-run"
+    assert captured["timeout"] == 9.5
     assert_frame_equal(
         result.outputs["waveforms"].frame,
         pd.DataFrame({"TIME": [0.0], "V(1)": [5.0], "V(2)": [2.5]}),
@@ -261,8 +267,39 @@ def test_xyce_project_run_removes_declared_artifacts_when_keep_run_dir_is_false(
     assert not (result.run_dir / "output.csv").exists()
     assert not (result.run_dir / "output.prn").exists()
     assert not (result.run_dir / "measure.txt").exists()
+    assert not result.run_dir.exists()
     assert result.outputs["waveforms"].frame.iloc[0]["V(1)"] == 1.0
     assert result.outputs["measure"].text == "gain = 0.5\n"
+
+
+def test_xyce_project_run_preserves_target_dir_when_keep_run_dir_is_false(monkeypatch, tmp_path):
+    target_dir = tmp_path / "caller-target"
+
+    def _fake_run_xyce_netlist(**kwargs):
+        run_dir = Path(kwargs["target_dir"])
+        run_dir.mkdir(parents=True)
+        (run_dir / "output.csv").write_text("TIME,V(1)\n0.0,1.0\n")
+        (run_dir / "output.prn").write_text("prn")
+        (run_dir / "circuit.cir").write_text(kwargs["netlist_content"])
+        return _fake_execution(run_dir)
+
+    monkeypatch.setattr(netlists, "run_xyce_netlist", _fake_run_xyce_netlist)
+
+    result = XyceProject(
+        "raw-run",
+        RAW_NETLIST,
+        (OutputSpec.csv("waveforms", "output.csv"),),
+    ).run(
+        target_dir=target_dir,
+        keep_run_dir=False,
+    )
+
+    assert result.run_dir == target_dir
+    assert target_dir.exists()
+    assert not result.execution.netlist_path.exists()
+    assert not (target_dir / "output.csv").exists()
+    assert not (target_dir / "output.prn").exists()
+    assert result.outputs["waveforms"].frame.iloc[0]["V(1)"] == 1.0
 
 
 def test_xyce_project_run_preserves_artifacts_when_required_output_is_missing(monkeypatch, tmp_path):
