@@ -2,7 +2,7 @@
 
 All notable public changes to `xyce-py` are documented here.
 
-## 1.0.1rc1 - 2026-07-05
+## 1.0.1 - 2026-07-07
 
 ### Added
 
