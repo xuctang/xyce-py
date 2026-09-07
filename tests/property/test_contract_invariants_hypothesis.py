@@ -43,7 +43,8 @@ def test_compiler_line_count_and_hidden_node_count_match_branch_lengths(branch_l
     netlist_lines = compiler.compile().splitlines()
     hidden_nodes = [node for node, data in compiler.expanded_graph.nodes(data=True) if data.get("is_hidden")]
 
-    assert len(netlist_lines) == 3 + expected_element_lines
+    # Only the title and .END surround elements when no options were supplied.
+    assert len(netlist_lines) == 2 + expected_element_lines
     assert len(hidden_nodes) == expected_hidden_nodes
     assert len(set(hidden_nodes)) == len(hidden_nodes)
 

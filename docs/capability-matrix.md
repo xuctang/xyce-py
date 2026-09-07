@@ -10,6 +10,11 @@ This matrix tracks the public support surface against the current Xyce documenta
 - **Partial**: available for common cases, with explicit limits.
 - **Planned**: not exposed yet.
 
+These levels describe wrapper interfaces. Only the scenarios in the verification
+column have corresponding evidence; a generic exact-text adapter does not imply
+that every native analysis, device, or installed build has been executed. See the
+[testing matrix](testing-matrix.md) for mathematical regression coverage and limits.
+
 ## Matrix
 
 | Capability area | Current support | Public interface | Verification |
@@ -27,10 +32,10 @@ This matrix tracks the public support surface against the current Xyce documenta
 | Transient analysis | Supported | `simulate_transient`, `simulate(".TRAN ...")` | Unit and real-Xyce integration tests |
 | AC analysis | Supported | `simulate_ac`, `simulate(".AC ...")` | Unit and real-Xyce integration tests |
 | DC analysis | Supported | `simulate_dc`, `simulate(".DC ...")` | Unit and real-Xyce integration tests |
-| Advanced analyses such as `.NOISE`, `.HB`, `.SENS`, `.FOUR`, `.STEP` | Config-supported | `XyceAnalysisSpec`, `XyceFeatureConfig`, `XyceProject` with exact netlist text, or `CircuitGraph.compile_project` with caller-owned directive lines | Exact-line feature tests, raw execution contract tests, graph-compiled project tests, and release smoke |
+| Advanced analyses such as `.NOISE`, `.HB`, `.SENS`, `.FOUR`, `.STEP` | Config-supported | `XyceAnalysisSpec`, `XyceFeatureConfig`, `XyceProject` with exact netlist text, or `CircuitGraph.compile_project` with caller-owned directive lines | Exact-line and raw execution tests; documented HB divider and native STEP examples run against Xyce. SENS/FOUR fragments have emission tests only |
 | Advanced device and model families | Config-supported | `XyceDeviceSpec`, `XyceModelSpec`, `RawTwoTerminalElement`, `RawNTerminalDevice`, raw project netlists | Exact-line feature tests, raw template tests, compiler tests, public export tests, release smoke, and real-Xyce integration test |
 | Explicit output files and output modes | Supported | `OutputSpec`, `OutputArtifact`, `XyceOutputSpec`, `XyceReportSpec`, `XyceProjectResult.outputs`, `SolveResult.outputs`, graph `output_specs` | Unit tests for CSV, text, missing, optional, graph collection, malformed outputs, configurable `.PRINT`, and duplicate output names |
-| Solved graph projection | Supported | `SolveResult.solved_graph(row=0)` returning a copied `networkx.MultiDiGraph` with node `solved_voltage` attributes | Unit tests for copy semantics, row selection, unmapped columns, ground skip, invalid row values, and existing attribute collision |
+| Solved graph projection | Supported | `SolveResult.solved_graph(row=0)` returning a copied `networkx.MultiDiGraph` with real or complex node `solved_voltage` attributes; complete Re/Im pairs required for complex projection | Unit tests for copies, row selection, incomplete components, ground/unmapped columns, invalid rows, attribute collision; real-Xyce excited AC transfer |
 | Measurement extraction | Supported | `MeasureDirective`, `CircuitGraph.add_measurement`, `XyceProjectResult.measurements`, `SolveResult.measurements`, `parse_measurements`, `read_measurements` | Parser unit tests and real-Xyce `.mt0` integration tests |
 | Parameterization, sweeps, and Monte Carlo | Supported | `CircuitGraph.add_parameter`, `ParameterDirective`, `SweepParameter`, `XyceParameterSweep`, `MonteCarloParameter`, `UniformDistribution`, `NormalDistribution`, `XyceMonteCarloSweep`, exact native sweep directives inside `XyceProject` netlists | Unit and real-Xyce `.PARAM`, Python-side sweep, and deterministic Monte Carlo tests |
 | Schematic or XDM netlist import | Supported | `XdmTranslator`, `XdmTranslationResult`, `XdmTranslationError`, `XdmWorkflowSpec`, `XyceWorkflowSpec`, `XyceWorkflowResult`, `XyceWorkflowError` | Unit tests with fake external executables for success, failure, missing outputs, defaults, and command shape |

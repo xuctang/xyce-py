@@ -259,17 +259,17 @@ def test_compile_project_accepts_spec_objects_with_to_spice(build_voltage_divide
     project = circuit.compile_project(
         "hb-project",
         [
-            XyceAnalysisSpec(".HB", ["FREQ", "1e9"]),
+            XyceAnalysisSpec(".HB", ["1e9"]),
             XyceAnalysisSpec(
                 ".PRINT",
-                ["HB", "FORMAT=CSV", "FILE=hb.csv", f"V({body.user_to_spice_node['vout']})"],
+                ["HB_FD", "FORMAT=CSV", "FILE=hb.csv", f"V({body.user_to_spice_node['vout']})"],
             ),
         ],
         output_specs=[OutputSpec.csv("hb", "hb.csv")],
     )
 
-    assert ".HB FREQ 1e9" in project.netlist_content
-    assert ".PRINT HB FORMAT=CSV FILE=hb.csv V(N_2)" in project.netlist_content
+    assert ".HB 1e9" in project.netlist_content
+    assert ".PRINT HB_FD FORMAT=CSV FILE=hb.csv V(N_2)" in project.netlist_content
     assert project.netlist_content.endswith(".END\n")
 
 

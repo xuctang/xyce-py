@@ -1,7 +1,8 @@
 # Configurable Xyce Features
 
-`xyce-py` supports every Xyce feature category through configurable specs that
-emit exact netlist lines or exact external command invocations. The package
+`xyce-py` provides configurable specs that emit exact netlist lines or external
+command invocations. These adapters provide access to Xyce features; they do not
+certify support in the installed Xyce build or validate simulator syntax. The package
 validates Python-side shape, relative output paths, duplicate output names, and
 `.END` ownership. Xyce remains the parser and authority for simulator semantics.
 
@@ -55,19 +56,30 @@ nodes.
 ## Analysis directives
 
 ```python
-from xyce_py import XyceAnalysisSpec
+from xyce_py import XyceAnalysisSpec, XyceDirectiveSpec
 
 noise = XyceAnalysisSpec(".NOISE", ["V(out)", "V1", "DEC", "10", "1", "1e6"])
-hb = XyceAnalysisSpec(".HB", ["FREQ", "1e9"], {"NUMFREQ": 5})
+hb = XyceAnalysisSpec(".HB", ["1e9"])
+hb_options = XyceDirectiveSpec(".OPTIONS", ["HBINT"], {"NUMFREQ": "5"})
 sens = XyceAnalysisSpec(".SENS", ["OBJFUNC=V(out)"])
 four = XyceAnalysisSpec(".FOUR", ["1k", "V(out)"])
-step = XyceAnalysisSpec(".STEP", ["PARAM", "RLOAD", "1k", "10k", "1k"])
+step = XyceAnalysisSpec(".STEP", ["RLOAD", "1k", "10k", "1k"])
 
 assert noise.to_spice() == ".NOISE V(out) V1 DEC 10 1 1e6"
+assert hb.to_spice() == ".HB 1e9"
+assert hb_options.to_spice() == ".OPTIONS HBINT NUMFREQ=5"
+assert step.to_spice() == ".STEP RLOAD 1k 10k 1k"
 ```
 
 The same object shape works for any Xyce directive token, including directives
 added by newer Xyce releases.
+
+These are individual directive fragments, not one combined analysis. For HB,
+include both `hb` and `hb_options` and a periodic source. For the parameter STEP,
+define `RLOAD` with `.PARAM`, reference it in a device, and select an analysis
+such as `.OP`. The `.HB`, `.OPTIONS HBINT`, and `.STEP` syntax is documented in the
+[Xyce 7.10 Reference Guide](https://xyce.sandia.gov/download/2068/?tmstv=1754510749)
+and exercised by `tests/integration/test_documented_analyses_real_xyce.py`.
 
 ## Devices and models
 

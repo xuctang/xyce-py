@@ -43,32 +43,32 @@ class DuplicateParameterMapping(Mapping):
         return (("GAIN", "1"), ("GAIN", "2"))
 
 
-def test_directive_spec_emits_exact_line_with_positional_parameters_and_expression():
+def test_directive_spec_passes_arbitrary_tokens_without_semantic_validation():
     directive = XyceDirectiveSpec(
-        ".STEP",
-        positional=["PARAM", "RLOAD", "1k", "10k", "1k"],
+        ".CUSTOM",
+        positional=["TOKEN"],
         parameters={"LIMIT": 4},
-        expression="SWEEP DATA=load_table",
+        expression="OPAQUE TEXT",
     )
 
-    assert directive.to_spice() == ".STEP PARAM RLOAD 1k 10k 1k LIMIT=4.0 SWEEP DATA=load_table"
+    assert directive.to_spice() == ".CUSTOM TOKEN LIMIT=4.0 OPAQUE TEXT"
 
 
 def test_analysis_spec_emits_major_analysis_examples():
     specs = [
         XyceAnalysisSpec(".NOISE", ["V(out)", "V1", "DEC", "10", "1", "1e6"]),
-        XyceAnalysisSpec(".HB", ["FREQ", "1e9"], {"NUMFREQ": 5}),
+        XyceAnalysisSpec(".HB", ["1e9"]),
         XyceAnalysisSpec(".SENS", ["OBJFUNC=V(out)"]),
         XyceAnalysisSpec(".FOUR", ["1k", "V(out)"]),
-        XyceAnalysisSpec(".STEP", ["PARAM", "RLOAD", "1k", "10k", "1k"]),
+        XyceAnalysisSpec(".STEP", ["RLOAD", "1k", "10k", "1k"]),
     ]
 
     assert [spec.to_spice() for spec in specs] == [
         ".NOISE V(out) V1 DEC 10 1 1e6",
-        ".HB FREQ 1e9 NUMFREQ=5.0",
+        ".HB 1e9",
         ".SENS OBJFUNC=V(out)",
         ".FOUR 1k V(out)",
-        ".STEP PARAM RLOAD 1k 10k 1k",
+        ".STEP RLOAD 1k 10k 1k",
     ]
 
 
