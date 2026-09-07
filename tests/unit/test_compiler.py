@@ -94,13 +94,13 @@ def test_compile_preserves_directive_then_element_then_device_order():
 
     assert lines[0] == "* Generated Circuit"
     assert lines[1] == ".MODEL DFAST D(IS=1e-9)"
-    assert lines[2] == ".OPTIONS DEVICE GMIN=1e-8"
-    assert lines[3].startswith("V_src ")
-    assert lines[4].startswith("R_load ")
-    assert lines[5].startswith("Q_amp ")
+    assert not any("GMIN" in line for line in lines)
+    assert lines[2].startswith("V_src ")
+    assert lines[3].startswith("R_load ")
+    assert lines[4].startswith("Q_amp ")
 
 
-def test_compile_places_caller_options_after_generated_default_options():
+def test_compile_emits_only_caller_options_after_models():
     circuit = CircuitGraph(xyce_path="Xyce")
     circuit.add_node("gnd", is_ground=True)
     circuit.add_model(".MODEL DFAST D(IS=1e-9)")
@@ -111,9 +111,9 @@ def test_compile_places_caller_options_after_generated_default_options():
     lines = compiler.compile().splitlines()
 
     assert lines[1] == ".MODEL DFAST D(IS=1e-9)"
-    assert lines[2] == ".OPTIONS DEVICE GMIN=1e-8"
-    assert lines[3] == ".OPTIONS NONLIN RELTOL=1e-4"
-    assert lines[4].startswith("V_src ")
+    assert not any("GMIN" in line for line in lines)
+    assert lines[2] == ".OPTIONS NONLIN RELTOL=1e-4"
+    assert lines[3].startswith("V_src ")
 
 
 def test_compile_handles_device_only_grounded_graph():
@@ -162,7 +162,7 @@ def test_compile_handles_directive_only_grounded_graph():
 
     netlist = compiler.compile()
 
-    assert netlist == "* Generated Circuit\n.MODEL DFAST D(IS=1e-9)\n.OPTIONS DEVICE GMIN=1e-8\n.END\n"
+    assert netlist == "* Generated Circuit\n.MODEL DFAST D(IS=1e-9)\n.END\n"
 
 
 def test_compile_appends_end_exactly_once():

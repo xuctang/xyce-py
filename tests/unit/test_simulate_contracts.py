@@ -266,7 +266,7 @@ def test_simulate_fails_fast_if_compiler_does_not_produce_expanded_graph(
     stub_xyce_execution,
 ):
     class BrokenNetlistBody:
-        lines = ("* Generated Circuit", ".OPTIONS DEVICE GMIN=1e-8")
+        lines = ("* Generated Circuit",)
         user_to_spice_node = {"vin": "N_1", "vout": "N_2", "gnd": "0"}
         spice_to_user_node = {"N_1": "vin", "N_2": "vout", "0": "gnd"}
         expanded_graph = None

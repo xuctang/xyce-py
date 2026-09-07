@@ -6,11 +6,6 @@ from types import MappingProxyType
 
 import networkx as nx
 
-from .directives import OptionsDirective
-
-
-_DEFAULT_OPTIONS_DIRECTIVE = OptionsDirective("DEVICE", {"GMIN": "1e-8"}).to_spice()
-
 
 @dataclass(frozen=True)
 class NetlistBody:
@@ -81,7 +76,6 @@ class NetlistCompiler:
 
         netlist_lines = ["* Generated Circuit"]
         netlist_lines.extend(non_option_directives)
-        netlist_lines.append(_DEFAULT_OPTIONS_DIRECTIVE)
         netlist_lines.extend(option_directives)
         netlist_lines.extend(self._compile_element_lines())
         netlist_lines.extend(self._compile_device_lines())

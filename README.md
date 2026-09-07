@@ -120,7 +120,6 @@ Generated netlist:
 
 ```spice
 * Generated Circuit
-.OPTIONS DEVICE GMIN=1e-8
 V_supply N_1 0 DC 5.0
 R_r1 N_1 N_2 1000.0
 R_r2 N_2 0 1000.0
@@ -419,6 +418,11 @@ graph.add_branch("vout", "gnd", [Resistor("load", "{RLOAD}")])
 ```
 
 Pass solver options as package-scoped `.OPTIONS` values:
+
+The compiler adds no solver or device defaults. Xyce's installed version owns
+defaults such as `GMIN`; select any override explicitly through `solver_params`
+or `add_options()`. `GMIN` is a conductance in siemens and can materially affect
+low-current circuits.
 
 ```python
 graph = CircuitGraph(

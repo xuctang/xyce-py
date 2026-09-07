@@ -24,7 +24,6 @@ def test_compile_exact_netlist_for_mixed_branch_and_device_topology():
     assert netlist == (
         "* Generated Circuit\n"
         ".MODEL QMOD NPN\n"
-        ".OPTIONS DEVICE GMIN=1e-8\n"
         "V_src N_1 0 DC 5.0\n"
         "R_r1 N_1 _INT_N_1_N_2_0_step1 1000.0\n"
         "C_c1 _INT_N_1_N_2_0_step1 N_2 1u\n"
