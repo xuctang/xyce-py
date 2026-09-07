@@ -93,6 +93,20 @@ def test_simulate_compiles_measurement_directives_with_user_node_translation(
     assert ".MEASURE TRAN max_out MAX V(vout)" not in result.netlist
 
 
+@pytest.mark.parametrize("input_node", ["vin", "v.in[1]"])
+def test_measurement_translation_does_not_remap_replacement_text(input_node, stub_xyce_execution, tmp_path):
+    stub_xyce_execution()
+    graph = CircuitGraph(xyce_path="Xyce", base_out_dir=str(tmp_path))
+    graph.add_node("gnd", is_ground=True)
+    graph.add_branch(input_node, "N_1", [Resistor("r1", 1000)])
+    graph.add_branch("N_1", "gnd", [Resistor("r2", 1000)])
+    graph.add_measurement("TRAN", "difference", f"MAX {{V({input_node})-V(N_1)}}")
+
+    result = graph.simulate_transient("1u", "2u")
+
+    assert ".MEASURE TRAN difference MAX {V(N_1)-V(N_2)}" in result.netlist
+
+
 def test_simulate_leaves_non_string_user_node_measurement_references_untouched(
     stub_xyce_execution,
     tmp_path,

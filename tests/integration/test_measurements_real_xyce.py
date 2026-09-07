@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from xyce_py import MeasureDirective, OutputSpec, XyceProject
+from xyce_py import CircuitGraph, MeasureDirective, OutputSpec, Resistor, VoltageSource, XyceProject
 
 
 pytestmark = pytest.mark.xyce
@@ -32,3 +32,21 @@ C1 out 0 1n
     assert "MAX_OUT" in measurements
     assert measurements["MAX_OUT"].value is not None
     assert measurements["MAX_OUT"].value > 0.0
+
+
+def test_measurement_preserves_node_identity_when_generated_names_collide(tmp_path, xyce_path_or_skip):
+    graph = CircuitGraph(xyce_path=xyce_path_or_skip, base_out_dir=str(tmp_path))
+    graph.add_node("gnd", is_ground=True)
+    graph.add_branch("vin", "gnd", [VoltageSource("src", 10)])
+    graph.add_branch("vin", "N_1", [Resistor("top", 1000)])
+    graph.add_branch("N_1", "gnd", [Resistor("bottom", 1000)])
+    graph.add_measurement("TRAN", "input", "MAX V(vin)")
+    graph.add_measurement("TRAN", "output", "MAX V(N_1)")
+
+    result = graph.simulate_transient(
+        "1u", "2u", keep_run_dir=True,
+        output_specs=[OutputSpec.text("measurements", "circuit.cir.mt0")],
+    )
+
+    assert result.measurements()["INPUT"].value == pytest.approx(10)
+    assert result.measurements()["OUTPUT"].value == pytest.approx(5)

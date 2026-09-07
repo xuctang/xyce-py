@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Hashable, Iterable, Mapping
 from pathlib import Path
+import re
 import time
 from typing import cast
 import warnings
@@ -467,13 +468,17 @@ class CircuitGraph:
         return analysis_type
 
     def _compiled_measurement_lines(self, user_to_spice_node: Mapping[object, str]) -> list[str]:
+        replacements = {
+            f"V({user_node})": f"V({spice_node})"
+            for user_node, spice_node in user_to_spice_node.items()
+            if isinstance(user_node, str)
+        }
+        pattern = "|".join(re.escape(reference) for reference in replacements)
         measurement_lines: list[str] = []
         for directive in self.measurement_directives:
             expression = directive.expression
-            for user_node, spice_node in user_to_spice_node.items():
-                if not isinstance(user_node, str):
-                    continue
-                expression = expression.replace(f"V({user_node})", f"V({spice_node})")
+            if replacements:
+                expression = re.sub(pattern, lambda match: replacements[match.group()], expression)
             measurement_lines.append(
                 MeasureDirective(directive.analysis_type, directive.name, expression).to_spice()
             )
