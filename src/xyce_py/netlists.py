@@ -149,16 +149,24 @@ class XyceProject:
             base_out_dir=base_out_dir,
             netlist_content=self.netlist_content,
             csv_name=_first_csv_output_path(self.output_specs),
-            run_name=run_name or self.name,
+            run_name=run_name,
             target_dir=target_dir,
             keep_run_dir=True,
             timeout=timeout,
+            output_paths=tuple(
+                path
+                for spec in self.output_specs
+                for path in (
+                    (spec.path, str(Path(spec.path).with_suffix(".prn")))
+                    if spec.kind == "csv" else (spec.path,)
+                )
+            ),
         )
         outputs = collect_output_artifacts(execution.run_dir, self.output_specs)
         if not keep_run_dir:
             _cleanup_project_artifacts(
                 execution,
                 self.output_specs,
-                remove_run_dir=target_dir is None,
+                remove_run_dir=execution.owns_run_dir,
             )
         return XyceProjectResult(execution=execution, outputs=outputs)

@@ -343,6 +343,15 @@ Methods:
 - `XyceProject.from_file(path, *, output_specs=(), name=None)`: reads netlist text from a file and returns a project.
 - `XyceProject.run(*, xyce_path=None, base_out_dir="_xyce_runs", run_name=None, target_dir=None, keep_run_dir=True, timeout=None)`: runs Xyce and returns `XyceProjectResult`.
 
+With neither `run_name` nor `target_dir`, every call creates an independent run
+directory under `base_out_dir`; use the returned `run_dir` to locate it. Explicit
+directories retain their meaning. Existing netlist or declared output targets
+raise `FileExistsError` before writing or launching Xyce. Unrelated files are
+preserved. All declared output parent directories are prepared before execution.
+Parameter and Monte Carlo sweeps use independent directories for every point
+unless `run_name` is explicitly supplied; explicit point names retain the
+`<run_name>_<index:04d>` layout.
+
 ### `XyceProjectResult`
 
 `XyceProjectResult(execution, outputs)`
@@ -870,7 +879,7 @@ layouts under `/usr/local`, Windows `Program Files`, then `PATH`, then returns
 
 ### `run_xyce_netlist`
 
-`run_xyce_netlist(*, xyce_path, base_out_dir, netlist_content, csv_name, run_name="run", target_dir=None, keep_run_dir=False, timeout=None)`
+`run_xyce_netlist(*, xyce_path, base_out_dir, netlist_content, csv_name, run_name=None, target_dir=None, keep_run_dir=False, timeout=None, output_paths=())`
 
 Low-level execution helper used by graph and project runs.
 
@@ -879,20 +888,22 @@ Parameters:
 - `base_out_dir`: base run directory when `target_dir` is not supplied.
 - `netlist_content`: exact netlist text to write to `circuit.cir`.
 - `csv_name`: CSV path to read after a successful Xyce run.
-- `run_name`: run directory name under `base_out_dir`.
+- `run_name`: exact run directory name under `base_out_dir`; `None` creates a unique directory.
 - `target_dir`: exact run directory override.
 - `keep_run_dir`: if `False`, removes package-created run directories after reading; caller-owned `target_dir` directories are preserved while known artifacts are removed.
 - `timeout`: optional subprocess timeout in seconds. `None` means no package-imposed timeout.
+- `output_paths`: additional relative output paths to check for collisions and prepare parent directories for. Parsing these outputs remains owned by graph/project output collection.
 
 Returns:
 - `XyceExecutionResult`.
 
 Raises:
 - `XyceRunError` when Xyce exits non-zero or times out.
+- `FileExistsError` when the input netlist or an output target already exists.
 
 ### `XyceExecutionResult`
 
-`XyceExecutionResult(run_dir, netlist_path, stdout, stderr, waveforms, solve_time_sec)`
+`XyceExecutionResult(run_dir, netlist_path, stdout, stderr, waveforms, solve_time_sec, owns_run_dir=False)`
 
 Low-level execution result.
 
@@ -903,6 +914,7 @@ Fields:
 - `stderr`: Xyce stderr.
 - `waveforms`: Pandas `DataFrame` loaded from `csv_name`.
 - `solve_time_sec`: elapsed subprocess time.
+- `owns_run_dir`: whether execution created a disposable directory, used by project cleanup. Existing named directories and explicit `target_dir` directories are caller-owned.
 
 ### `XyceRunError`
 

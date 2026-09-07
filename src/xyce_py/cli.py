@@ -145,3 +145,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     except XyceRunError as exc:
         print(str(exc), file=sys.stderr)
         return exc.returncode or 1
+    except FileExistsError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1

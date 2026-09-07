@@ -1,17 +1,19 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from collections.abc import Iterable
 import shutil
 from pathlib import Path
 from typing import Optional
 import subprocess
 import sys
 import time
+import tempfile
 
 import pandas as pd
 
 from ._subprocess import normalize_timeout_output
-from .outputs import read_csv_output
+from .outputs import read_csv_output, validate_relative_output_path
 
 
 def _candidate_xyce_paths() -> tuple[Path, ...]:
@@ -61,6 +63,7 @@ class XyceExecutionResult:
     stderr: str
     waveforms: pd.DataFrame
     solve_time_sec: float
+    owns_run_dir: bool = False
 
 
 def run_xyce_netlist(
@@ -69,27 +72,47 @@ def run_xyce_netlist(
     base_out_dir: Path | str,
     netlist_content: str,
     csv_name: str,
-    run_name: str = "run",
+    run_name: str | None = None,
     target_dir: Optional[Path] = None,
     keep_run_dir: bool = False,
     timeout: float | None = None,
+    output_paths: Iterable[str] = (),
 ) -> XyceExecutionResult:
-    if target_dir:
+    if isinstance(output_paths, str):
+        raise TypeError("output_paths must be an iterable of relative paths, not a string.")
+    csv_name = validate_relative_output_path(csv_name, "csv_name")
+    declared_paths = dict.fromkeys([
+        csv_name,
+        *(validate_relative_output_path(path, "output_paths item") for path in output_paths),
+    ])
+    if any(Path(path) == Path("circuit.cir") for path in declared_paths):
+        raise ValueError("Output paths must not overwrite the input circuit.cir netlist.")
+    if target_dir is not None:
         run_dir = Path(target_dir)
         remove_run_dir = False
     else:
         base_path = Path(base_out_dir)
         if not base_path.is_absolute():
             base_path = base_path.resolve()
-        run_dir = base_path / run_name
-        remove_run_dir = True
+        if run_name is None:
+            base_path.mkdir(parents=True, exist_ok=True)
+            run_dir = Path(tempfile.mkdtemp(prefix="run-", dir=base_path))
+            remove_run_dir = True
+        else:
+            run_dir = base_path / run_name
+            remove_run_dir = not run_dir.exists()
     run_dir.mkdir(parents=True, exist_ok=True)
 
     netlist_path = run_dir / "circuit.cir"
-    netlist_path.write_text(netlist_content, encoding="utf-8")
     csv_path = run_dir / csv_name
-    if csv_path.parent != run_dir:
-        csv_path.parent.mkdir(parents=True, exist_ok=True)
+    output_targets = [run_dir / path for path in declared_paths]
+    for path in [netlist_path, *output_targets, csv_path.with_suffix(".prn")]:
+        if path.exists() or path.is_symlink():
+            raise FileExistsError(f"Run target already exists: {path}. Choose a new run directory.")
+    for path in output_targets:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    with netlist_path.open("x", encoding="utf-8") as netlist_file:
+        netlist_file.write(netlist_content)
 
     solve_started_at = time.perf_counter()
     try:
@@ -153,6 +176,7 @@ def run_xyce_netlist(
         completed_process.stderr,
         waveforms,
         solve_time_sec,
+        owns_run_dir=remove_run_dir,
     )
 
 

@@ -126,7 +126,7 @@ def _run_sweep_points(
                 result=project.run(
                     xyce_path=xyce_path,
                     base_out_dir=base_out_dir,
-                    run_name=point_run_name,
+                    run_name=point_run_name if run_name is not None else None,
                     keep_run_dir=keep_run_dirs,
                     timeout=timeout,
                 ),

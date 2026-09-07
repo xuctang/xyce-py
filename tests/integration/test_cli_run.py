@@ -50,3 +50,8 @@ R2 2 0 1000
     assert payload["outputs"]["waveforms"]["exists"] is True
     assert payload["outputs"]["waveforms"]["rows"] == 1
     assert payload["outputs"]["waveforms"]["columns"] == ["V(1)", "V(2)"]
+
+    repeated = subprocess.run(completed.args, capture_output=True, text=True)
+    assert repeated.returncode == 1
+    assert "Run target already exists" in repeated.stderr
+    assert "Traceback" not in repeated.stderr

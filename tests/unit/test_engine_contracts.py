@@ -186,3 +186,77 @@ def test_xyce_run_error_preserves_optional_context_fields(tmp_path):
     assert error.netlist_path == tmp_path / "circuit.cir"
     assert error.csv_path == tmp_path / "output.csv"
     assert error.solve_time_sec == 1.25
+
+
+@pytest.mark.parametrize("existing", ["circuit.cir", "output.csv", "reports/measure.txt"])
+@pytest.mark.parametrize("directory_argument", ["run_name", "target_dir"])
+def test_existing_run_targets_fail_before_writing_or_launching(
+    monkeypatch, tmp_path, existing, directory_argument,
+):
+    run_dir = tmp_path / "fixed"
+    old_path = run_dir / existing
+    old_path.parent.mkdir(parents=True)
+    old_path.write_text("previous run")
+    monkeypatch.setattr(engine.subprocess, "run", lambda *a, **k: pytest.fail("must not launch"))
+    kwargs = {directory_argument: "fixed" if directory_argument == "run_name" else run_dir}
+
+    with pytest.raises(FileExistsError, match="Run target already exists"):
+        run_xyce_netlist(
+            xyce_path="Xyce", base_out_dir=tmp_path, netlist_content="new netlist",
+            csv_name="output.csv", output_paths=["reports/measure.txt"], **kwargs,
+        )
+
+    assert old_path.read_text() == "previous run"
+    if existing != "circuit.cir":
+        assert not (run_dir / "circuit.cir").exists()
+
+
+def test_default_runs_are_distinct_and_prepare_all_output_directories(monkeypatch, tmp_path):
+    def execute(args, cwd, **kwargs):
+        for relative in ["a/output.csv", "b/other.csv", "reports/measure.txt"]:
+            assert (Path(cwd) / relative).parent.is_dir()
+        (Path(cwd) / "a/output.csv").write_text("V(1)\n1\n")
+        return _completed_process()
+
+    monkeypatch.setattr(engine.subprocess, "run", execute)
+    results = [run_xyce_netlist(
+        xyce_path="Xyce", base_out_dir=tmp_path, netlist_content="* test\n.END\n",
+        csv_name="a/output.csv", output_paths=["b/other.csv", "reports/measure.txt"],
+        keep_run_dir=True,
+    ) for _ in range(2)]
+
+    assert results[0].run_dir != results[1].run_dir
+    assert all(result.owns_run_dir for result in results)
+
+
+def test_existing_named_directory_keeps_unrelated_files(monkeypatch, tmp_path):
+    directory = tmp_path / "named"
+    directory.mkdir()
+    (directory / "model.lib").write_text("user input")
+    monkeypatch.setattr(engine.subprocess, "run", lambda *a, **k: _completed_process())
+
+    result = run_xyce_netlist(
+        xyce_path="Xyce", base_out_dir=tmp_path, netlist_content="* test\n.END\n",
+        csv_name="output.csv", run_name="named", keep_run_dir=False,
+    )
+
+    assert not result.owns_run_dir
+    assert (directory / "model.lib").read_text() == "user input"
+
+
+@pytest.mark.parametrize("path", ["circuit.cir", "./circuit.cir", "../outside.csv"])
+def test_output_cannot_replace_input_netlist_or_escape_run_directory(tmp_path, path):
+    with pytest.raises(ValueError):
+        run_xyce_netlist(
+            xyce_path="Xyce", base_out_dir=tmp_path, netlist_content="input",
+            csv_name=path,
+        )
+    assert not list(tmp_path.iterdir())
+
+
+def test_output_paths_rejects_a_single_string(tmp_path):
+    with pytest.raises(TypeError, match="output_paths must be an iterable"):
+        run_xyce_netlist(
+            xyce_path="Xyce", base_out_dir=tmp_path, netlist_content="input",
+            csv_name="output.csv", output_paths="report.txt",
+        )

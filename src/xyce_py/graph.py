@@ -271,6 +271,7 @@ class CircuitGraph:
             run_name=f"simulate_{analysis_type.lower()}_{time.time_ns()}",
             keep_run_dir=keep_run_dir,
             timeout=timeout,
+            output_paths=tuple(spec.path for spec in normalized_output_specs),
         )
         outputs = collect_output_artifacts(execution_result.run_dir, normalized_output_specs)
 

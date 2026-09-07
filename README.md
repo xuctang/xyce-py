@@ -267,6 +267,12 @@ result = project.run(xyce_path="Xyce")
 print(result.outputs["waveforms"].frame)
 ```
 
+Default project runs use a new directory on every call. Locate artifacts through
+`result.run_dir`. An explicit `run_name` or `target_dir` selects the requested
+directory; an existing netlist or declared output raises `FileExistsError`
+before execution. Use a new directory for another run. All declared output
+parent directories are created, including when outputs use different folders.
+
 For `.MEASURE` output, declare Xyce's generated measurement file as text and
 parse it from the project result:
 

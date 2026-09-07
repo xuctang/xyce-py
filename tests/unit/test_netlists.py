@@ -25,7 +25,7 @@ R2 2 0 1000
 """
 
 
-def _fake_execution(run_dir: Path) -> XyceExecutionResult:
+def _fake_execution(run_dir: Path, *, owns_run_dir: bool = True) -> XyceExecutionResult:
     return XyceExecutionResult(
         run_dir=run_dir,
         netlist_path=run_dir / "circuit.cir",
@@ -33,6 +33,7 @@ def _fake_execution(run_dir: Path) -> XyceExecutionResult:
         stderr="solver stderr",
         waveforms=pd.DataFrame({"V(1)": [5.0]}),
         solve_time_sec=0.25,
+        owns_run_dir=owns_run_dir,
     )
 
 
@@ -90,7 +91,7 @@ def test_xyce_project_run_invokes_engine_with_exact_raw_netlist_and_collects_out
 
     def _fake_run_xyce_netlist(**kwargs):
         captured.update(kwargs)
-        run_dir = Path(kwargs["base_out_dir"]) / kwargs["run_name"]
+        run_dir = Path(kwargs["base_out_dir"]) / (kwargs["run_name"] or "raw-run")
         run_dir.mkdir(parents=True)
         (run_dir / "output.csv").write_text("TIME,V(1),V(2)\n0.0,5.0,2.5\n")
         (run_dir / "measure.txt").write_text("gain = 0.5\n")
@@ -119,7 +120,8 @@ def test_xyce_project_run_invokes_engine_with_exact_raw_netlist_and_collects_out
     assert captured["netlist_content"] == RAW_NETLIST
     assert captured["csv_name"] == "output.csv"
     assert captured["keep_run_dir"] is True
-    assert captured["run_name"] == "raw-run"
+    assert captured["run_name"] is None
+    assert captured["output_paths"] == ("output.csv", "output.prn", "measure.txt")
     assert captured["timeout"] == 9.5
     assert_frame_equal(
         result.outputs["waveforms"].frame,
@@ -179,7 +181,7 @@ def test_xyce_project_run_uses_first_csv_output_as_engine_waveform_file(monkeypa
 
     def _fake_run_xyce_netlist(**kwargs):
         captured.update(kwargs)
-        run_dir = Path(kwargs["base_out_dir"]) / kwargs["run_name"]
+        run_dir = Path(kwargs["base_out_dir"]) / (kwargs["run_name"] or "raw-run")
         run_dir.mkdir(parents=True)
         (run_dir / "main.prn").write_text("text\n")
         (run_dir / "nested").mkdir()
@@ -207,7 +209,7 @@ def test_xyce_project_run_defaults_to_output_csv_when_no_csv_output_specs(monkey
 
     def _fake_run_xyce_netlist(**kwargs):
         captured.update(kwargs)
-        run_dir = Path(kwargs["base_out_dir"]) / kwargs["run_name"]
+        run_dir = Path(kwargs["base_out_dir"]) / (kwargs["run_name"] or "raw-run")
         run_dir.mkdir(parents=True)
         (run_dir / "measure.txt").write_text("gain = 0.5\n")
         (run_dir / "circuit.cir").write_text(kwargs["netlist_content"])
@@ -223,7 +225,7 @@ def test_xyce_project_run_defaults_to_output_csv_when_no_csv_output_specs(monkey
 
 def test_xyce_project_run_keeps_artifacts_by_default(monkeypatch, tmp_path):
     def _fake_run_xyce_netlist(**kwargs):
-        run_dir = Path(kwargs["base_out_dir"]) / kwargs["run_name"]
+        run_dir = Path(kwargs["base_out_dir"]) / (kwargs["run_name"] or "raw-run")
         run_dir.mkdir(parents=True)
         (run_dir / "output.csv").write_text("TIME,V(1)\n0.0,1.0\n")
         (run_dir / "output.prn").write_text("prn")
@@ -243,7 +245,7 @@ def test_xyce_project_run_keeps_artifacts_by_default(monkeypatch, tmp_path):
 
 def test_xyce_project_run_removes_declared_artifacts_when_keep_run_dir_is_false(monkeypatch, tmp_path):
     def _fake_run_xyce_netlist(**kwargs):
-        run_dir = Path(kwargs["base_out_dir"]) / kwargs["run_name"]
+        run_dir = Path(kwargs["base_out_dir"]) / (kwargs["run_name"] or "raw-run")
         run_dir.mkdir(parents=True)
         (run_dir / "output.csv").write_text("TIME,V(1)\n0.0,1.0\n")
         (run_dir / "output.prn").write_text("prn")
@@ -281,7 +283,7 @@ def test_xyce_project_run_preserves_target_dir_when_keep_run_dir_is_false(monkey
         (run_dir / "output.csv").write_text("TIME,V(1)\n0.0,1.0\n")
         (run_dir / "output.prn").write_text("prn")
         (run_dir / "circuit.cir").write_text(kwargs["netlist_content"])
-        return _fake_execution(run_dir)
+        return _fake_execution(run_dir, owns_run_dir=False)
 
     monkeypatch.setattr(netlists, "run_xyce_netlist", _fake_run_xyce_netlist)
 
@@ -304,7 +306,7 @@ def test_xyce_project_run_preserves_target_dir_when_keep_run_dir_is_false(monkey
 
 def test_xyce_project_run_preserves_artifacts_when_required_output_is_missing(monkeypatch, tmp_path):
     def _fake_run_xyce_netlist(**kwargs):
-        run_dir = Path(kwargs["base_out_dir"]) / kwargs["run_name"]
+        run_dir = Path(kwargs["base_out_dir"]) / (kwargs["run_name"] or "raw-run")
         run_dir.mkdir(parents=True)
         (run_dir / "circuit.cir").write_text(kwargs["netlist_content"])
         return _fake_execution(run_dir)
@@ -320,7 +322,7 @@ def test_xyce_project_run_preserves_artifacts_when_required_output_is_missing(mo
 
 def test_xyce_project_run_records_optional_missing_outputs(monkeypatch, tmp_path):
     def _fake_run_xyce_netlist(**kwargs):
-        run_dir = Path(kwargs["base_out_dir"]) / kwargs["run_name"]
+        run_dir = Path(kwargs["base_out_dir"]) / (kwargs["run_name"] or "raw-run")
         run_dir.mkdir(parents=True)
         (run_dir / "circuit.cir").write_text(kwargs["netlist_content"])
         return _fake_execution(run_dir)
