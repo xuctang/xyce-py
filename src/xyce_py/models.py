@@ -46,20 +46,20 @@ def _validate_spice_nodes(node_pos: object, node_neg: object) -> tuple[str, str]
     )
 
 
-def _template_has_placeholder(template: str, placeholder: str) -> bool:
-    return f"${placeholder}" in template or f"${{{placeholder}}}" in template
-
-
 def _validate_raw_template(
     template: object,
     required_placeholders: list[str],
     substitutions: Mapping[str, str],
 ) -> str:
     template = _validate_non_empty_string(template, "template")
+    placeholders = {
+        match.group("named") or match.group("braced")
+        for match in string.Template.pattern.finditer(template)
+    }
     missing_placeholders = [
         placeholder
         for placeholder in required_placeholders
-        if not _template_has_placeholder(template, placeholder)
+        if placeholder not in placeholders
     ]
     if missing_placeholders:
         raise ValueError(

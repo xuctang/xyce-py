@@ -136,6 +136,27 @@ def test_raw_n_terminal_device_substitutes_model_and_ordered_spice_nodes():
     assert device.to_spice(["IN", "OUT", "0"]) == "X_xamp IN OUT 0 AMP_MODEL"
 
 
+@pytest.mark.parametrize("missing_terminal", ["$n10", "$$n1", "$${n1}"])
+def test_raw_device_requires_exact_unescaped_terminal_placeholder(missing_terminal):
+    terminals = [f"$n{index}" for index in range(11)]
+    terminals[1] = missing_terminal
+    with pytest.raises(ValueError, match=r"placeholders: \$n1$"):
+        RawNTerminalDevice("sum", "SUM", 11, "X_$name " + " ".join(terminals) + " $model_name")
+
+
+@pytest.mark.parametrize("placeholder", ["$$node_pos", "$${node_pos}"])
+def test_raw_two_terminal_requires_unescaped_placeholders(placeholder):
+    with pytest.raises(ValueError, match=r"placeholders: \$node_pos$"):
+        RawTwoTerminalElement("r", f"R_$name {placeholder} $node_neg 1k")
+
+
+def test_raw_device_distinguishes_multi_digit_terminals_and_preserves_escapes():
+    template = "X_${name} " + " ".join(f"${{n{index}}}" for index in range(11)) + " $model_name ; $$n1"
+    device = RawNTerminalDevice("sum", "SUM", 11, template)
+    nodes = [f"input_{index}" for index in range(11)]
+    assert device.to_spice(nodes) == "X_sum " + " ".join(nodes) + " SUM ; $n1"
+
+
 @pytest.mark.parametrize(
     "factory",
     [

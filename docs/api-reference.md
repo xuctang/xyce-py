@@ -294,7 +294,7 @@ Properties:
 - `RawNTerminalDevice.expected_terminals`: equals `terminals`.
 
 Methods:
-- `RawNTerminalDevice.to_spice(mapped_nodes)`: substitutes mapped terminal nodes into the template.
+- `RawNTerminalDevice.to_spice(mapped_nodes)`: substitutes mapped terminal nodes into the template. Each required terminal must occur as an exact `string.Template` placeholder (`$n1` or `${n1}`); `$n10` does not satisfy `$n1`, and `$$` escapes do not count as placeholders.
 
 ## Simulation Results
 
