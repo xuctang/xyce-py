@@ -273,3 +273,33 @@ def test_abstract_base_classes_cannot_be_instantiated():
 
     with pytest.raises(TypeError):
         NTerminalDevice("x1", "MODEL")
+
+
+@pytest.mark.parametrize("reverse_columns", [False, True])
+def test_ac_results_translate_and_project_complete_complex_pairs(reverse_columns):
+    graph = nx.MultiDiGraph()
+    graph.add_nodes_from(["vout", "partial", "gnd"])
+    frame = pd.DataFrame({
+        "FREQ": [1, 2], "V(N_1)": [99, 99],
+        "Re(V(N_1))": [0.5, 0.25], "Im(V(N_1))": [-0.5, -0.75],
+        "Re(V(N_2))": [1, 2], "Im(V(UNKNOWN))": [3, 4],
+        "Re(V(0))": [0, 0], "Im(V(0))": [0, 0],
+    })
+    if reverse_columns:
+        frame = frame[frame.columns[::-1]]
+    result = SolveResult(graph, graph.copy(), "", frame.copy(), 0, "", {
+        "N_1": "vout", "N_2": "partial", "0": "gnd",
+    })
+
+    translated = result.translated_waveforms()
+    solved = result.solved_graph(row=1)
+
+    assert "Re(V(vout))" in translated
+    assert "Im(V(vout))" in translated
+    assert "Re(V(partial))" in translated
+    assert "Im(V(UNKNOWN))" in translated
+    assert solved.nodes["vout"]["solved_voltage"] == complex(0.25, -0.75)
+    assert "solved_voltage" not in solved.nodes["partial"]
+    assert "solved_voltage" not in solved.nodes["gnd"]
+    assert "solved_voltage" not in graph.nodes["vout"]
+    pd.testing.assert_frame_equal(result.waveforms, frame)

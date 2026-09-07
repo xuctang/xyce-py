@@ -13,7 +13,7 @@ import pandas as pd
 from ._validation import validate_non_empty_string as _validate_non_empty_string
 from .measurements import MeasurementResult, parse_measurements
 from .outputs import OutputArtifact
-from ._solutions import node_voltage_updates_from_waveforms
+from ._solutions import node_voltage_updates_from_waveforms, voltage_column_reference
 
 
 ValueLike = Union[str, float]
@@ -369,12 +369,14 @@ class SolveResult:
         return solved_graph
 
     def _translated_column_name(self, column: object) -> object:
-        if not (isinstance(column, str) and column.startswith("V(") and column.endswith(")")):
+        reference = voltage_column_reference(column)
+        if reference is None:
             return column
-        spice_node = column[2:-1]
+        spice_node, component = reference
         if spice_node not in self.spice_to_user_node:
             return column
-        return f"V({self.spice_to_user_node[spice_node]})"
+        voltage = f"V({self.spice_to_user_node[spice_node]})"
+        return f"{component}({voltage})" if component else voltage
 
     def output(self, name: str) -> OutputArtifact:
         name = _validate_non_empty_string(name, "name")

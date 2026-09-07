@@ -163,6 +163,12 @@ time-series, frequency sweeps, and branch/device current columns. The solved
 graph is an optional topology projection for node voltage inspection and
 visualization.
 
+For AC analysis, supply a small-signal source, for example
+`VoltageSource("supply", 0, "AC 1")`. The translated table preserves Xyce's
+separate `Re(V(...))` and `Im(V(...))` columns. A complete pair becomes a Python
+`complex` node voltage in `solved_graph(row=...)`; an incomplete pair is not
+projected. The original waveform table is unchanged.
+
 Extra Xyce output files can be declared when the run directory is kept:
 
 ```python

@@ -315,8 +315,8 @@ Fields:
 - `outputs`: read-only mapping from output name to `OutputArtifact`.
 
 Methods:
-- `SolveResult.translated_waveforms()`: returns a copied `DataFrame` with `V(N_*)` columns translated to user node names when possible.
-- `SolveResult.solved_graph(row=0)`: returns a copied `networkx.MultiDiGraph` annotated with node `solved_voltage` values from the selected waveform row.
+- `SolveResult.translated_waveforms()`: returns a copied `DataFrame` with `V(N_*)`, `Re(V(N_*))`, and `Im(V(N_*))` columns translated to user node names when possible.
+- `SolveResult.solved_graph(row=0)`: returns a copied `networkx.MultiDiGraph` annotated with node `solved_voltage` values from the selected waveform row. A complete `Re(V(...))` / `Im(V(...))` pair produces a Python `complex` value and takes precedence over a plain voltage column for that node. An incomplete pair is not projected; the missing component is not inferred. Ground and unmapped columns are not projected.
 - `SolveResult.output(name)`: returns one named `OutputArtifact`.
 - `SolveResult.measurements(output_name="measurements")`: parses a text output artifact as Xyce `.MEASURE` results.
 

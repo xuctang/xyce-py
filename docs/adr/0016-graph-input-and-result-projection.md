@@ -30,3 +30,11 @@ compiler does not yet expose a one-to-one mapping from Xyce current output
 columns to original graph edges/devices for every typed, raw-template, and
 configurable feature path. Until that mapping exists, current data remains in
 the waveform `DataFrame`.
+
+Native AC `Re(V(node))` and `Im(V(node))` columns use the same node translation
+as plain `V(node)` columns. A complete pair projects to a Python `complex`
+`solved_voltage` and takes precedence over a plain voltage column for that node.
+Partial pairs remain available in the DataFrame but are not projected as full
+voltages; missing components are never filled with zero. Ground and unmapped
+nodes retain the existing skip behavior. The DataFrame is never rewritten by
+projection.
