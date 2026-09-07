@@ -15,6 +15,38 @@ from xyce_py import (
 pytestmark = pytest.mark.xyce
 
 
+@pytest.mark.parametrize("monte_carlo", [False, True])
+@pytest.mark.parametrize("nested", [False, True])
+def test_swept_top_level_parameter_coexists_with_local_parameter(tmp_path, xyce_path_or_skip, monte_carlo, nested):
+    local = ".SUBCKT load a b\n.PARAM OTHER=1\n* continuation\n+ RLOAD=1000\nRLOCAL a b {RLOAD}\n.ENDS load"
+    if nested:
+        local = ".SUBCKT outer a b\n" + local + "\nXLOCAL a b load\n.ENDS outer"
+    subcircuit = "outer" if nested else "load"
+    netlist = f"""* independent top-level and local parameter
+ .PARAM RLOAD=ignored_comment
+.PARAM OTHER=1 ; RLOAD=ignored_comment
+V1 1 0 DC 10
+R1 1 2 {{RLOAD}}
+X1 2 0 {subcircuit}
+{local}
+.OP
+.PRINT DC FORMAT=CSV FILE=out.csv V(2)
+.END
+"""
+    outputs = (OutputSpec.csv("waveforms", "out.csv"),)
+    if monte_carlo:
+        sweep = XyceMonteCarloSweep("scope", netlist,
+            parameters=(MonteCarloParameter("RLOAD", UniformDistribution(1000, 3000)),),
+            samples=2, seed=11, output_specs=outputs)
+    else:
+        sweep = XyceParameterSweep("scope", netlist, (SweepParameter("RLOAD", [1000, 3000]),), output_specs=outputs)
+    result = sweep.run(xyce_path=xyce_path_or_skip, base_out_dir=tmp_path)
+    assert len(result.runs) == 2
+    for run in result.runs:
+        expected = 10 * 1000 / (float(run.point.parameters["RLOAD"]) + 1000)
+        assert run.result.output("waveforms").frame.iloc[0]["V(2)"] == pytest.approx(expected, rel=1e-7)
+
+
 def test_parameter_sweep_runs_parametric_raw_netlist_with_real_xyce(tmp_path, xyce_path_or_skip):
     sweep = XyceParameterSweep(
         "divider-sweep",

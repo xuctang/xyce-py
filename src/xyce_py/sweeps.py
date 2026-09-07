@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from itertools import product
 import random
@@ -14,7 +14,7 @@ from .netlists import XyceProject, XyceProjectResult
 from .outputs import OutputSpec, normalize_output_specs
 
 
-_PARAM_ASSIGNMENT_PATTERN = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\s*=")
+_PARAM_ASSIGNMENT_PATTERN = re.compile(r"(?<!\S)([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)")
 
 
 def _validate_sweep_index(index: object) -> int:
@@ -25,16 +25,65 @@ def _validate_sweep_index(index: object) -> int:
     return index
 
 
+def _netlist_statements(netlist_content: str) -> Iterator[str]:
+    """Join native continuation lines, skipping the title and Xyce comments."""
+    statement = ""
+    for line in netlist_content.splitlines()[1:]:
+        line = line.split(";", 1)[0]
+        stripped = line.strip()
+        if not stripped or stripped.startswith("*"):
+            continue
+        if stripped.startswith("+"):
+            statement += " " + stripped[1:]
+            continue
+        # Xyce treats leading whitespace as a comment except on continuations.
+        if line[0].isspace():
+            continue
+        if statement:
+            yield statement
+        statement = stripped
+    if statement:
+        yield statement
+
+
+def _parameter_assignment_text(statement: str) -> str:
+    """Hide expressions so comparison operators cannot look like assignments."""
+    characters: list[str] = []
+    brace_depth = 0
+    quote: str | None = None
+    for character in statement:
+        if quote is not None:
+            if character == quote:
+                quote = None
+            characters.append(" ")
+        elif character in {"'", '"'}:
+            quote = character
+            characters.append(" ")
+        elif character == "{":
+            brace_depth += 1
+            characters.append(" ")
+        elif character == "}":
+            brace_depth -= 1
+            characters.append(" ")
+        else:
+            characters.append(" " if brace_depth else character)
+    return "".join(characters)
+
+
 def _existing_param_names(netlist_content: str) -> set[str]:
     existing_names: set[str] = set()
-    for line in netlist_content.splitlines():
-        stripped_line = line.strip()
-        if not stripped_line:
-            continue
-        first_token = stripped_line.split(maxsplit=1)[0].upper()
-        if first_token != ".PARAM":
-            continue
-        existing_names.update(name.upper() for name in _PARAM_ASSIGNMENT_PATTERN.findall(stripped_line))
+    subcircuit_depth = 0
+    for statement in _netlist_statements(netlist_content):
+        first_token = statement.split(maxsplit=1)[0].upper()
+        if first_token == ".SUBCKT":
+            subcircuit_depth += 1
+        elif first_token == ".ENDS":
+            subcircuit_depth -= 1
+        elif first_token == ".END" and subcircuit_depth == 0:
+            break
+        elif first_token == ".PARAM" and subcircuit_depth == 0:
+            assignments = _parameter_assignment_text(statement)
+            existing_names.update(name.upper() for name in _PARAM_ASSIGNMENT_PATTERN.findall(assignments))
     return existing_names
 
 

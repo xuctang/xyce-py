@@ -342,6 +342,12 @@ print(result.run(0).result.output("waveforms").frame)
 
 Native Xyce `.STEP` netlists can still be run exactly through `XyceProject`.
 
+For Python-side sweeps, remove same-named top-level `.PARAM` definitions from
+the base netlist. Local parameters inside `.SUBCKT` definitions may share the
+swept name. The conflict check handles continuations and comments in the supplied
+text; it does not inspect included files. These rules also apply to Monte Carlo
+sweeps.
+
 For deterministic Monte Carlo sweeps, provide explicit distributions and a seed:
 
 ```python

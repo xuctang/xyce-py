@@ -152,6 +152,36 @@ def test_xyce_parameter_sweep_rejects_duplicate_or_existing_param_names():
         )
 
 
+@pytest.mark.parametrize("monte_carlo", [False, True])
+@pytest.mark.parametrize("definitions,conflict", [
+    (".param other=1\n* comment\n\n  + rload=2k", True),
+    (".SUBCKT outer a b\n.PARAM RLOAD=1k\n.SUBCKT inner a b\n.PARAM RLOAD=2k\n.ENDS inner\n.ENDS outer", False),
+    (".SUBCKT outer a b\n.PARAM RLOAD=1k\n.ENDS outer\n.PARAM rload=2k", True),
+    ("* .PARAM RLOAD=1k\n.PARAM other=1 ; RLOAD=2k", False),
+    (" .PARAM RLOAD=1k\n\t.PARAM RLOAD=2k", False),
+    ('.PARAM other={IF(RLOAD==1000, {2+3}, 4)} quoted="RLOAD=2" single=\'RLOAD=3\'', False),
+])
+def test_sweeps_check_top_level_logical_parameter_statements(monte_carlo, definitions, conflict):
+    # Even a title that resembles a definition remains a title in native Xyce.
+    netlist = ".PARAM RLOAD=title\n" + definitions + "\n" + "\n".join(RAW_NETLIST.splitlines()[1:]) + "\n"
+
+    def construct():
+        if monte_carlo:
+            return XyceMonteCarloSweep("scope", netlist,
+                parameters=(MonteCarloParameter("RLOAD", UniformDistribution(1000, 3000)),), samples=2, seed=11)
+        return XyceParameterSweep("scope", netlist, (SweepParameter("RLOAD", [1000, 3000]),))
+
+    if conflict:
+        with pytest.raises(ValueError, match="already be defined.*RLOAD"):
+            construct()
+    else:
+        sweep = construct()
+        variant = sweep.netlist_for_point(sweep.points()[0])
+        # The check must not rewrite any base statement or local definition.
+        assert variant.splitlines()[0] == netlist.splitlines()[0]
+        assert variant.splitlines()[2:] == netlist.splitlines()[1:]
+
+
 def test_xyce_monte_carlo_sweep_rejects_invalid_contracts():
     with pytest.raises(ValueError, match="samples must be positive"):
         XyceMonteCarloSweep(
