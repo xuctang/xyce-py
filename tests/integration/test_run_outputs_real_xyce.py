@@ -63,3 +63,11 @@ def test_sweep_rerun_uses_independent_directories(tmp_path, xyce_path_or_skip):
             assert run.result.output("waveforms").frame.iloc[0]["V(1)"] == pytest.approx(
                 float(run.parameters["SUPPLY"])
             )
+
+
+def test_explicit_csv_does_not_claim_an_unrelated_prn(tmp_path, xyce_path_or_skip):
+    sibling = tmp_path / "out.prn"
+    sibling.write_text("existing data")
+    result = project(3).run(target_dir=tmp_path, xyce_path=xyce_path_or_skip, keep_run_dir=False)
+    assert result.output("waveforms").frame.iloc[0, 0] == 3
+    assert sibling.read_text() == "existing data"

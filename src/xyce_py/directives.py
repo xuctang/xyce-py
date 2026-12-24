@@ -8,7 +8,7 @@ from typing import Union
 
 from ._validation import FrozenMapping, format_spice_value, owned_items
 from ._validation import validate_non_empty_string as _validate_non_empty_string
-from .outputs import OutputSpec, validate_relative_output_path
+from .outputs import OutputSpec, _PrintOutput, validate_relative_output_path
 
 DirectiveValue = Union[str, int, float, Real]
 _SPICE_IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -37,7 +37,12 @@ class ParameterDirective:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "name", _validate_spice_identifier(self.name, "name"))
-        object.__setattr__(self, "value", format_spice_value(self.value, "value"))
+        value = format_spice_value(self.value, "value")
+        if value.splitlines() != [value]:
+            raise ValueError("Parameter value must be a single line.")
+        if "=" in value and any(_assignment_names(value)):
+            raise ValueError("A parameter value cannot include another assignment.")
+        object.__setattr__(self, "value", value)
 
     def to_spice(self) -> str:
         return f".PARAM {self.name}={self.value}"
@@ -80,7 +85,6 @@ class PrintDirective:
     analysis_type: str
     variables: tuple[str, ...]
     file: str
-    output_format: str
     precision: int | None
     name: str
 
@@ -90,7 +94,6 @@ class PrintDirective:
         variables: Iterable[str],
         *,
         file: str = "output.csv",
-        output_format: str = "CSV",
         precision: int | None = None,
         name: str = "waveforms",
     ) -> None:
@@ -102,10 +105,6 @@ class PrintDirective:
             _validate_non_empty_string(item, "variables item") for item in variables
         ))
         object.__setattr__(self, "file", validate_relative_output_path(file, "file"))
-        output_format = _validate_non_empty_string(output_format, "output_format").upper()
-        if output_format != "CSV":
-            raise ValueError("output_format must be exactly 'CSV'.")
-        object.__setattr__(self, "output_format", output_format)
         if precision is not None:
             if isinstance(precision, bool) or not isinstance(precision, int):
                 raise TypeError("precision must be an integer.")
@@ -117,13 +116,13 @@ class PrintDirective:
     def to_spice(self) -> str:
         precision = "" if self.precision is None else f" PRECISION={self.precision}"
         return (
-            f".PRINT {self.analysis_type} FORMAT={self.output_format} "
+            f".PRINT {self.analysis_type} FORMAT=CSV "
             f"FILE={self.file}{precision} {' '.join(self.variables)}"
         )
 
     def output_spec(self) -> OutputSpec:
         """Return the required CSV output represented by this directive."""
-        return OutputSpec.csv(self.name, self.file)
+        return _PrintOutput(self.name, self.file)
 
 
 @dataclass(frozen=True)
@@ -143,70 +142,125 @@ class MeasureDirective:
         return f".MEASURE {self.analysis_type} {self.name} {self.expression}"
 
 
-_PARAM_ASSIGNMENT_PATTERN = re.compile(r"(?<!\S)([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)")
+_ASSIGNMENT = re.compile(r"(?:^|[\s,])([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)")
 
 
-def _netlist_statements(netlist_content: str) -> Iterator[str]:
-    """Join native continuation lines, skipping the title and Xyce comments."""
-    statement = ""
-    for line in netlist_content.splitlines()[1:]:
-        line = line.split(";", 1)[0]
-        stripped = line.strip()
-        if not stripped or stripped.startswith("*"):
+def _without_comment(line: str) -> str:
+    if ";" not in line:
+        return line
+    quote = ""
+    for index, char in enumerate(line):
+        if quote:
+            if char == quote:
+                quote = ""
+        elif char in "'\"":
+            quote = char
+        elif char == ";":
+            return line[:index]
+    return line
+
+
+def _statements(lines: Iterable[str]) -> Iterator[str]:
+    """Yield directive statements. Device lines break continuation scope."""
+    parts: list[str] = []
+    for line in lines:
+        if not line or line[0] in "*;":
             continue
-        if stripped.startswith("+"):
-            statement += " " + stripped[1:]
-            continue
-        # Xyce treats leading whitespace as a comment except on continuations.
         if line[0].isspace():
+            line = line.lstrip()
+            if not line.startswith("+"):
+                continue
+        if line[0] == "+":
+            if parts:
+                parts.append(_without_comment(line[1:]))
             continue
-        if statement:
-            yield statement
-        statement = stripped
-    if statement:
-        yield statement
+        if parts:
+            yield " ".join(parts)
+            parts.clear()
+        if line[0] == ".":
+            parts.append(_without_comment(line))
+    if parts:
+        yield " ".join(parts)
 
 
-def _parameter_assignment_text(statement: str) -> str:
-    """Hide expressions so comparison operators cannot look like assignments."""
-    characters: list[str] = []
-    brace_depth = 0
-    quote: str | None = None
-    for character in statement:
-        if quote is not None:
-            if character == quote:
-                quote = None
-            characters.append(" ")
-        elif character in {"'", '"'}:
-            quote = character
-            characters.append(" ")
-        elif character == "{":
-            brace_depth += 1
-            characters.append(" ")
-        elif character == "}":
-            brace_depth -= 1
-            characters.append(" ")
-        else:
-            characters.append(" " if brace_depth else character)
-    return "".join(characters)
+def _top_level(lines: Iterable[str]) -> Iterator[tuple[str, str]]:
+    depth = 0
+    for statement in _statements(lines):
+        key, *tail = statement.split(maxsplit=1)
+        key = key.upper()
+        if key == ".SUBCKT":
+            depth += 1
+        elif key == ".ENDS":
+            depth = max(0, depth - 1)
+        elif not depth:
+            yield key, tail[0] if tail else ""
+            if key == ".END":
+                return
+
+
+def has_top_level_end(content: str) -> bool:
+    """Skip the native title, which is never a directive."""
+    return any(key == ".END" for key, _ in _top_level(content.splitlines()[1:]))
+
+
+def validate_directive_text(value: object) -> str:
+    text = _validate_non_empty_string(value, "directive").strip("\r\n")
+    if any(s.split(maxsplit=1)[0].upper() == ".END" for s in _statements(text.splitlines())):
+        raise ValueError("directives must not include '.END'; to_project appends it.")
+    return text
+
+
+def _assignment_names(text: str) -> Iterator[str]:
+    # Mask only expressions, so commas and comparisons inside them are opaque.
+    if any(c in text for c in "{'\""):
+        chars = list(text)
+        depth = 0
+        quote = ""
+        for index, char in enumerate(text):
+            if quote:
+                if char == quote:
+                    quote = ""
+            elif char in "'\"":
+                quote = char
+            elif char == "{":
+                depth += 1
+            elif char == "}":
+                depth -= 1
+            elif not depth:
+                continue
+            chars[index] = " "
+        text = "".join(chars)
+    for match in _ASSIGNMENT.finditer(text):
+        yield match.group(1).upper()
+
+
+def _declarations(lines: Iterable[str], managed: set[tuple[str, str]], *, fragment: bool) -> set[str]:
+    parameters: set[str] = set()
+    seen: set[tuple[str, str]] = set()
+    for key, text in _top_level(lines):
+        if fragment and key == ".END":
+            raise ValueError("Graph fragments must not include .END.")
+        if key == ".PARAM":
+            for name in _assignment_names(text):
+                if name in parameters:
+                    raise ValueError(f"Duplicate top-level parameter name: {name!r}.")
+                parameters.add(name)
+        elif managed and key in {".OPTION", ".OPTIONS"} and text:
+            package, *tail = text.split(maxsplit=1)
+            for name in _assignment_names(tail[0] if tail else ""):
+                pair = package.upper(), name
+                if pair in managed and pair in seen:
+                    raise ValueError(f"Duplicate managed option: {pair[0]}.{name}.")
+                seen.add(pair)
+    return parameters
 
 
 def existing_param_names(netlist_content: str) -> set[str]:
-    existing_names: set[str] = set()
-    subcircuit_depth = 0
-    for statement in _netlist_statements(netlist_content):
-        first_token = statement.split(maxsplit=1)[0].upper()
-        if first_token == ".SUBCKT":
-            subcircuit_depth += 1
-        elif first_token == ".ENDS":
-            subcircuit_depth -= 1
-        elif first_token == ".END" and subcircuit_depth == 0:
-            break
-        elif first_token == ".PARAM" and subcircuit_depth == 0:
-            assignments = _parameter_assignment_text(statement)
-            for name in _PARAM_ASSIGNMENT_PATTERN.findall(assignments):
-                key = name.upper()
-                if key in existing_names:
-                    raise ValueError(f"Duplicate top-level parameter name: {name!r}.")
-                existing_names.add(key)
-    return existing_names
+    return _declarations(netlist_content.splitlines()[1:], set(), fragment=False)
+
+
+def validate_directive_blocks(
+    blocks: Iterable[str], *, managed_options: Iterable[OptionsDirective] = ()
+) -> None:
+    managed = {(item.package, name) for item in managed_options for name in item.values}
+    _declarations((line for block in blocks for line in block.splitlines()), managed, fragment=True)

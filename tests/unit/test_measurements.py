@@ -56,3 +56,16 @@ def test_parse_measurements_rejects_non_string_input():
 def test_measurement_result_rejects_non_float_numeric_value():
     with pytest.raises(TypeError, match="value must be a float or None"):
         MeasurementResult("MAX_OUT", "1", 1)
+
+
+def test_repeated_measurements_are_available_in_event_order_but_not_as_scalars():
+    from xyce_py.measurements import parse_measurement_records
+
+    text = "COUNT = 1e-6\n* missed event\nCOUNT = FAILED\nCOUNT = 3e-6"
+    assert parse_measurement_records(text) == (
+        MeasurementResult("COUNT", "1e-6", 1e-6),
+        MeasurementResult("COUNT", "FAILED", None),
+        MeasurementResult("COUNT", "3e-6", 3e-6),
+    )
+    with pytest.raises(ValueError, match="Duplicate"):
+        parse_measurements(text)

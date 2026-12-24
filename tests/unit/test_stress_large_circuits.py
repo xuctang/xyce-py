@@ -28,8 +28,8 @@ def _build_large_circuit() -> CircuitGraph:
     return circuit
 
 
-def _hidden_nodes(graph) -> list[str]:
-    return sorted(node for node, data in graph.nodes(data=True) if data.get("is_hidden"))
+def _hidden_nodes(graph) -> set:
+    return {node for node, data in graph.nodes(data=True) if data.get("is_hidden")}
 
 
 def test_large_circuit_compile_is_stable_across_repeated_runs():
@@ -51,7 +51,7 @@ def test_large_circuit_compile_is_stable_across_repeated_runs():
         assert _hidden_nodes(compiler.expanded_graph) == baseline_hidden_nodes
         assert len(list(compiler.expanded_graph.edges(keys=True))) == baseline_edge_count
 
-    assert not any(isinstance(node, str) and node.startswith("_INT_") for node in circuit.G.nodes)
+    assert not _hidden_nodes(circuit.G)
 
 
 def test_large_circuit_simulate_is_stable_and_does_not_leak_internal_state(executable, tmp_path):
@@ -68,4 +68,4 @@ def test_large_circuit_simulate_is_stable_and_does_not_leak_internal_state(execu
     assert all(_hidden_nodes(result.expanded_graph) == _hidden_nodes(results[0].expanded_graph) for result in results[1:])
     assert len(circuit.G.nodes) == baseline_node_count
     assert len(circuit.G.edges) == baseline_edge_count
-    assert not any(isinstance(node, str) and node.startswith("_INT_") for node in circuit.G.nodes)
+    assert not _hidden_nodes(circuit.G)

@@ -144,6 +144,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return args.command_handler(args, sys.stdout)
     except XyceRunError as exc:
         print(str(exc), file=sys.stderr)
+        if exc.run_dir is not None:
+            print(f"Retained run directory: {exc.run_dir}", file=sys.stderr)
         return exc.returncode or 1
     except (OSError, ValueError, TypeError) as exc:
         print(str(exc), file=sys.stderr)

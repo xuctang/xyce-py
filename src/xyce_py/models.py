@@ -12,10 +12,10 @@ from typing import TYPE_CHECKING, Optional, Union
 import networkx as nx
 import pandas as pd
 
-from ._validation import FrozenMapping, format_spice_value, owned_items, validate_real
+from ._validation import FrozenMapping, format_spice_value, owned_items
 from ._validation import validate_non_empty_string as _validate_non_empty_string
 from .measurements import MeasurementResult
-from .outputs import OutputArtifact
+from .outputs import OutputArtifact, native_waveform_columns
 from ._solutions import node_voltage_updates_from_waveforms, translated_column_name
 
 if TYPE_CHECKING:
@@ -26,23 +26,12 @@ ValueLike = Union[str, int, float, Real]
 NodeRenderer = Callable[[Mapping[Hashable, str]], str]
 
 
-def _copy_graph(graph: nx.MultiDiGraph) -> nx.MultiDiGraph:
+def _copy_graph(
+    graph: nx.MultiDiGraph, resolved: dict[int, object] | None = None,
+) -> nx.MultiDiGraph:
     # Node keys are identities, while all associated data belongs to the snapshot.
-    return deepcopy(graph, {id(node): node for node in graph})
-
-
-def _validate_numeric(value: object, field_name: str) -> Real:
-    return validate_real(value, field_name)
-
-
-def _validate_value_like(value: object, field_name: str) -> ValueLike:
-    if isinstance(value, str):
-        return _validate_non_empty_string(value, field_name)
-    return validate_real(value, field_name)
-
-
-def _format_value(value: ValueLike) -> str:
-    return format_spice_value(value, "value")
+    memo = {**(resolved or {}), **{id(node): node for node in graph}}
+    return deepcopy(graph, memo)
 
 
 def _validate_spice_nodes(node_pos: object, node_neg: object) -> tuple[str, str]:
@@ -117,6 +106,10 @@ class NTerminalDevice(ABC):
     def expected_terminals(self) -> int:
         raise NotImplementedError
 
+    @property
+    def _instance_name(self) -> str | None:
+        return None
+
     def _validated_mapped_nodes(self, mapped_nodes: Iterable[str]) -> list[str]:
         # Keep this validation at the model boundary even though CircuitGraph
         # already checks arity when devices are added to the topology.
@@ -134,11 +127,11 @@ class Resistor(CircuitElement):
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        self.value = _validate_value_like(self.value, "value")
+        format_spice_value(self.value, "value")
 
     def to_spice(self, node_pos: str, node_neg: str) -> str:
         node_pos, node_neg = _validate_spice_nodes(node_pos, node_neg)
-        return f"R_{self.name} {node_pos} {node_neg} {_format_value(self.value)}"
+        return f"R_{self.name} {node_pos} {node_neg} {format_spice_value(self.value, 'value')}"
 
 
 @dataclass
@@ -148,11 +141,11 @@ class Capacitor(CircuitElement):
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        self.value = _validate_value_like(self.value, "value")
+        format_spice_value(self.value, "value")
 
     def to_spice(self, node_pos: str, node_neg: str) -> str:
         node_pos, node_neg = _validate_spice_nodes(node_pos, node_neg)
-        return f"C_{self.name} {node_pos} {node_neg} {_format_value(self.value)}"
+        return f"C_{self.name} {node_pos} {node_neg} {format_spice_value(self.value, 'value')}"
 
 
 @dataclass
@@ -162,28 +155,28 @@ class Inductor(CircuitElement):
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        self.value = _validate_value_like(self.value, "value")
+        format_spice_value(self.value, "value")
 
     def to_spice(self, node_pos: str, node_neg: str) -> str:
         node_pos, node_neg = _validate_spice_nodes(node_pos, node_neg)
-        return f"L_{self.name} {node_pos} {node_neg} {_format_value(self.value)}"
+        return f"L_{self.name} {node_pos} {node_neg} {format_spice_value(self.value, 'value')}"
 
 
 @dataclass
 class VoltageSource(CircuitElement):
     """Independent voltage source."""
-    dc_value: Real | int | float
+    dc_value: ValueLike
     transient_expr: Optional[str] = None
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        self.dc_value = _validate_numeric(self.dc_value, "dc_value")
+        format_spice_value(self.dc_value, "dc_value")
         if self.transient_expr is not None:
             self.transient_expr = _validate_non_empty_string(self.transient_expr, "transient_expr")
 
     def to_spice(self, node_pos: str, node_neg: str) -> str:
         node_pos, node_neg = _validate_spice_nodes(node_pos, node_neg)
-        spice_line = f"V_{self.name} {node_pos} {node_neg} DC {self.dc_value}"
+        spice_line = f"V_{self.name} {node_pos} {node_neg} DC {format_spice_value(self.dc_value, 'dc_value')}"
         if self.transient_expr is not None:
             spice_line += f" {self.transient_expr}"
         return spice_line
@@ -192,18 +185,18 @@ class VoltageSource(CircuitElement):
 @dataclass
 class CurrentSource(CircuitElement):
     """Independent current source."""
-    dc_value: Real | int | float
+    dc_value: ValueLike
     transient_expr: Optional[str] = None
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        self.dc_value = _validate_numeric(self.dc_value, "dc_value")
+        format_spice_value(self.dc_value, "dc_value")
         if self.transient_expr is not None:
             self.transient_expr = _validate_non_empty_string(self.transient_expr, "transient_expr")
 
     def to_spice(self, node_pos: str, node_neg: str) -> str:
         node_pos, node_neg = _validate_spice_nodes(node_pos, node_neg)
-        spice_line = f"I_{self.name} {node_pos} {node_neg} DC {self.dc_value}"
+        spice_line = f"I_{self.name} {node_pos} {node_neg} DC {format_spice_value(self.dc_value, 'dc_value')}"
         if self.transient_expr is not None:
             spice_line += f" {self.transient_expr}"
         return spice_line
@@ -227,24 +220,32 @@ class Diode(CircuitElement):
 class BJT(NTerminalDevice):
     """Bipolar transistor with collector, base and emitter terminals."""
     @property
+    def _instance_name(self) -> str:
+        return f"Q_{self.name}"
+
+    @property
     def expected_terminals(self) -> int:
         return 3
 
     def to_spice(self, mapped_nodes: Iterable[str]) -> str:
         collector, base, emitter = self._validated_mapped_nodes(mapped_nodes)
-        return f"Q_{self.name} {collector} {base} {emitter} {self.model_name}"
+        return f"{self._instance_name} {collector} {base} {emitter} {self.model_name}"
 
 
 @dataclass
 class MOSFET(NTerminalDevice):
     """MOS transistor with ordered drain, gate, source and bulk."""
     @property
+    def _instance_name(self) -> str:
+        return f"M_{self.name}"
+
+    @property
     def expected_terminals(self) -> int:
         return 4
 
     def to_spice(self, mapped_nodes: Iterable[str]) -> str:
         drain, gate, source, bulk = self._validated_mapped_nodes(mapped_nodes)
-        return f"M_{self.name} {drain} {gate} {source} {bulk} {self.model_name}"
+        return f"{self._instance_name} {drain} {gate} {source} {bulk} {self.model_name}"
 
 
 @dataclass
@@ -260,12 +261,16 @@ class Subcircuit(NTerminalDevice):
             raise ValueError("terminals must be a positive integer.")
 
     @property
+    def _instance_name(self) -> str:
+        return f"X_{self.name}"
+
+    @property
     def expected_terminals(self) -> int:
         return self.terminals
 
     def to_spice(self, mapped_nodes: Iterable[str]) -> str:
         mapped_nodes = self._validated_mapped_nodes(mapped_nodes)
-        return f"X_{self.name} {' '.join(mapped_nodes)} {self.model_name}"
+        return f"{self._instance_name} {' '.join(mapped_nodes)} {self.model_name}"
 
 
 @dataclass
@@ -398,19 +403,23 @@ class SolveResult:
 
     def translated_waveforms(self) -> pd.DataFrame:
         """Copy waveforms with mapped voltage labels, rejecting ambiguous labels."""
-        columns = [
-            translated_column_name(column, self.spice_to_user_node)
-            for column in self.waveforms.columns
-        ]
+        native = native_waveform_columns(self.waveforms)
+        columns: list[object] = []
         sources: dict[object, object] = {}
-        for original, translated in zip(self.waveforms.columns, columns):
-            if translated in sources and sources[translated] != original:
+        for original, label in zip(native, self.waveforms.columns, strict=True):
+            translated = translated_column_name(original, self.spice_to_user_node)
+            # Preserve the suffix allocated by pandas only for known duplicates.
+            if isinstance(label, str) and isinstance(original, str) and label != original:
+                translated = f"{translated}{label[len(original):]}"
+            if translated in sources and sources[translated] != label:
                 raise ValueError(
                     f"Ambiguous translated waveform label {translated!r}; "
                     "use the original waveforms columns."
                 )
-            sources[translated] = original
+            sources[translated] = label
+            columns.append(translated)
         frame = self.waveforms.copy()
+        frame.attrs.pop("_xyce_native_columns", None)
         frame.columns = columns
         return frame
 

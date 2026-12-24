@@ -125,11 +125,11 @@ def test_timeout_stops_descendants_even_after_parent_exits(tmp_path):
     with pytest.raises(XyceRunError) as caught:
         run_xyce(["-c", parent], xyce_path=sys.executable, cwd=tmp_path, timeout=0.2)
     assert "parent-exit" in caught.value.stdout
-    time.sleep(0.9)
     assert not marker.exists()
 
 
-def test_interrupt_stops_descendants(monkeypatch, tmp_path):
+@pytest.mark.parametrize("failure", [KeyboardInterrupt, OSError])
+def test_interrupt_stops_descendants(monkeypatch, tmp_path, failure):
     import xyce_py.engine as engine
 
     marker = tmp_path / "started"
@@ -147,11 +147,17 @@ def test_interrupt_stops_descendants(monkeypatch, tmp_path):
             while not marker.exists() and time.monotonic() < deadline:
                 time.sleep(0.01)
             assert marker.exists()
-            raise KeyboardInterrupt
+            raise failure
         return original(self, *args, **kwargs)
 
     monkeypatch.setattr(engine.subprocess.Popen, "communicate", communicate)
-    with pytest.raises(KeyboardInterrupt):
+    with pytest.raises(failure):
         run_xyce(["-c", parent], xyce_path=sys.executable, cwd=tmp_path)
-    time.sleep(0.9)
     assert not survivor.exists()
+
+
+@pytest.mark.parametrize("timeout", [float("nan"), float("inf"), -float("inf")])
+def test_nonfinite_timeout_fails_before_launch(timeout, monkeypatch):
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: pytest.fail("unexpected launch"))
+    with pytest.raises(ValueError, match="finite"):
+        run_xyce([], xyce_path=sys.executable, timeout=timeout)

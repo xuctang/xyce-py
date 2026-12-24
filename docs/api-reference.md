@@ -58,30 +58,32 @@ Use MeasureDirective with add_directive for a native string expression.
   Add a user node, optionally assigning the unique ground reference.
 - `CircuitGraph.add_parameter(name, value)`
   Append a parameter, rejecting duplicate top-level names.
-- `CircuitGraph.compile_body()`
-  Compile the topology and render graph references using one node mapping.
-- `CircuitGraph.compile_project(name, simulation_directives, output_specs=())`
-  Compile once and compose a project with native simulation directives.
-- `CircuitGraph.simulate(analysis_cmd, *, print_vars=None, output_specs=(), keep_run_dir=False, timeout=None)`
+- `CircuitGraph.compile_body(*, analysis_type=None)`
+  Compile one graph snapshot. Select analysis_type for mixed measurements.
+- `CircuitGraph.compile_project(name, simulation_directives, output_specs=(), *, analysis_type=None)`
+  Compile a project without snapshots. Select analysis_type for mixed measurements.
+- `CircuitGraph.simulate(analysis_cmd, *, print_vars=None, output_specs=(), keep_run_dir=False, timeout=None, precision=None)`
   Run one OP, TRAN, AC, or DC analysis and return graph snapshots.
-- `CircuitGraph.simulate_ac(sweep_type, points, start_freq, stop_freq, print_vars=None, output_specs=(), keep_run_dir=False, *, timeout=None)`
+- `CircuitGraph.simulate_ac(sweep_type, points, start_freq, stop_freq, print_vars=None, output_specs=(), keep_run_dir=False, *, timeout=None, precision=None)`
   Run a native AC sweep.
-- `CircuitGraph.simulate_dc(source_name, start, stop, step, print_vars=None, output_specs=(), keep_run_dir=False, *, timeout=None)`
+- `CircuitGraph.simulate_dc(source_name, start, stop, step, print_vars=None, output_specs=(), keep_run_dir=False, *, timeout=None, precision=None)`
   Run a native DC source sweep.
-- `CircuitGraph.simulate_op(print_vars=None, output_specs=(), keep_run_dir=False, *, timeout=None)`
+- `CircuitGraph.simulate_op(print_vars=None, output_specs=(), keep_run_dir=False, *, timeout=None, precision=None)`
   Run an operating point analysis.
-- `CircuitGraph.simulate_transient(step, stop, start='0', print_vars=None, output_specs=(), keep_run_dir=False, *, timeout=None)`
+- `CircuitGraph.simulate_transient(step, stop, start='0', print_vars=None, output_specs=(), keep_run_dir=False, *, timeout=None, precision=None)`
   Run a transient analysis with an optional output start time.
 - `CircuitGraph.solver_params`
   Return the immutable canonical solver options.
 - `CircuitGraph.spice_directives`
   Return ordered declarations. Use compile_body().lines for resolved text.
+- `CircuitGraph.validate_connectivity()`
+  Check weak connectivity to ground before any native additions or subcircuit expansion.
 
 ### `CircuitTopologyError`
 
 `CircuitTopologyError`
 
-The graph lacks a unique ground reference or contains a floating component.
+The graph lacks a unique ground or fails an explicit connectivity check.
 
 
 ### `CurrentSource`
@@ -143,15 +145,18 @@ Base for a device with ordered terminals.
 
 ### `NetlistBody`
 
-`NetlistBody(lines, user_to_spice_node, spice_to_user_node, measurement_analyses, output_specs, _directive_count, expanded_graph, original_graph)`
+`NetlistBody`
 
-Native lines and node identities with isolated original and expanded circuits.
+Use CircuitGraph.compile_body() to obtain native lines, node maps and isolated circuit snapshots.
 
+- `NetlistBody.measurement_analyses`
+  Return the selected graph measurement families for automatic collection.
+- `NetlistBody.output_specs`
+  Return the outputs declared by graph PRINT directives.
 - `NetlistBody.to_project(name, simulation_directives, output_specs=())`
-  Compose directives and declared outputs, appending one .END.
+  Append native analysis directives and one .END to the selected body.
 
-Graph measurements in native STEP runs require explicit output specs,
-since one measurement file does not represent all steps.
+Explicit text outputs for a measurement family select just those reports.
 
 ### `OptionsDirective`
 
@@ -172,7 +177,7 @@ Loaded output and its original path, which may have been cleaned up.
 
 `OutputSpec(name, path, kind='csv', required=True)`
 
-Declare a named CSV or text file relative to the run directory.
+Declare a numeric waveform CSV or text file relative to the run directory.
 
 - `OutputSpec.csv(name, path, *, required=True)`
 - `OutputSpec.resolve_path(run_dir)`
@@ -188,7 +193,7 @@ A native top-level parameter declaration.
 
 ### `PrintDirective`
 
-`PrintDirective(analysis_type, variables, *, file='output.csv', output_format='CSV', precision=None, name='waveforms')`
+`PrintDirective(analysis_type, variables, *, file='output.csv', precision=None, name='waveforms')`
 
 Print CSV variables and declare the same file for project collection.
 
@@ -293,7 +298,8 @@ subcircuit-local .PARAM definitions retain Xyce's scope semantics.
 
 Solver failures become point outcomes; input, configuration and solver
 discovery errors propagate. Closing the iterator cancels queued work and
-waits for running points before returning.
+waits for running points before returning. KeyboardInterrupt stops
+active solver process trees for this iteration.
 - `XyceParameterSweep.run(*, xyce_path=None, base_out_dir='_xyce_runs', run_name=None, keep_run_dirs=True, timeout=None, max_workers=1)`
   Collect ``iter_runs`` into an ordered result, preserving point errors.
 
@@ -359,17 +365,26 @@ A timeout or unsuccessful project run with retained process evidence.
 
 Find Xyce on PATH, then known installations in descending version order.
 
+### `parse_measurement_records`
+
+`parse_measurement_records(measurement_text)`
+
+Return every measurement in file order, including repeated events and FAILED.
+
 ### `parse_measurements`
 
 `parse_measurements(measurement_text)`
 
-Parse one name = value measurement report, preserving FAILED values.
+Index one report by unique name. Use parse_measurement_records for repeated events.
 
 ### `read_csv_output`
 
 `read_csv_output(csv_path)`
 
-Read a complete Xyce waveform, including differential and AC columns.
+Read numeric Xyce waveforms, preserving repeated, differential and AC columns.
+
+Explicit NaN and infinity markers retain their numeric meanings. For
+arbitrary text columns use a text output and a suitable table reader.
 
 ### `run_xyce`
 

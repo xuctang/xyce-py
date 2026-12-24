@@ -4,7 +4,7 @@ from .compiler import NetlistBody
 from .directives import MeasureDirective, OptionsDirective, ParameterDirective, PrintDirective
 from .engine import XyceProcessResult, XyceRunError, run_xyce, find_xyce_executable
 from .graph import CircuitGraph, CircuitTopologyError
-from .measurements import MeasurementResult, parse_measurements
+from .measurements import MeasurementResult, parse_measurements, parse_measurement_records
 from .netlists import XyceProject, XyceProjectResult
 from .outputs import OutputArtifact, OutputSpec, read_csv_output
 from .sweeps import SweepRunResult, XyceParameterSweep, XyceParameterSweepResult
@@ -44,6 +44,7 @@ __all__ = [
     "XyceProjectResult",
     "XyceRunError",
     "find_xyce_executable",
+    "parse_measurement_records",
     "parse_measurements",
     "read_csv_output",
     "run_xyce",

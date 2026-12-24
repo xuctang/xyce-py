@@ -1,17 +1,19 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Mapping
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
+from copy import deepcopy
 from dataclasses import dataclass, field
 from itertools import product
 from pathlib import Path
 from types import MappingProxyType
 
+from ._subprocess import SweepProcesses, active_sweep
 from ._validation import owned_items
 from ._validation import validate_non_empty_string as _validate_non_empty_string
 from .directives import DirectiveValue, ParameterDirective, existing_param_names
 from .netlists import XyceProject, XyceProjectResult
-from .engine import XyceRunError
+from .engine import XyceRunError, validate_timeout
 
 
 def _validate_sweep_index(index: object) -> int:
@@ -22,10 +24,10 @@ def _validate_sweep_index(index: object) -> int:
     return index
 
 
-def _normalize_point(parameters: Mapping[str, DirectiveValue], existing: set[str]) -> dict[str, str]:
+def _normalize_point(parameters: Mapping[str, DirectiveValue], existing: set[str]) -> tuple[ParameterDirective, ...]:
     if not isinstance(parameters, Mapping):
         raise TypeError("Each sweep point must be a parameter mapping.")
-    normalized: dict[str, str] = {}
+    normalized = []
     seen: set[str] = set()
     for name, value in parameters.items():
         parameter = ParameterDirective(name, value)
@@ -35,8 +37,8 @@ def _normalize_point(parameters: Mapping[str, DirectiveValue], existing: set[str
         if key in existing:
             raise ValueError(f"Sweep parameter already defined by a top-level .PARAM: {name!r}.")
         seen.add(key)
-        normalized[parameter.name] = str(parameter.value)
-    return normalized
+        normalized.append(parameter)
+    return tuple(normalized)
 
 
 @dataclass(frozen=True, init=False)
@@ -59,13 +61,15 @@ class SweepRunResult:
         object.__setattr__(self, "index", _validate_sweep_index(index))
         object.__setattr__(self, "parameters", MappingProxyType(dict(parameters)))
         object.__setattr__(self, "_result", result)
-        object.__setattr__(self, "error", error)
+        # Exceptions retain their entire call stack, including caller-owned data.
+        object.__setattr__(self, "error", deepcopy(error))
 
     @property
     def result(self) -> XyceProjectResult:
         """Return this point's project result, or raise its saved error."""
         if self.error is not None:
-            raise self.error
+            error = deepcopy(self.error)
+            raise error from error.cause
         assert self._result is not None
         return self._result
 
@@ -114,7 +118,6 @@ class XyceParameterSweep:
             raise TypeError("project must be an XyceProject.")
         self.project = project
         self.points = points
-        self._existing = existing_param_names(project.netlist_content)
 
     @classmethod
     def from_product(cls, project: XyceProject,
@@ -136,7 +139,8 @@ class XyceParameterSweep:
 
         Solver failures become point outcomes; input, configuration and solver
         discovery errors propagate. Closing the iterator cancels queued work and
-        waits for running points before returning.
+        waits for running points before returning. KeyboardInterrupt stops
+        active solver process trees for this iteration.
         """
         if isinstance(max_workers, bool) or not isinstance(max_workers, int):
             raise TypeError("max_workers must be an integer.")
@@ -147,13 +151,17 @@ class XyceParameterSweep:
         if not isinstance(keep_run_dirs, bool):
             raise TypeError("keep_run_dirs must be a boolean.")
 
-        def execute(index: int, parameters: dict[str, str]) -> SweepRunResult:
-            name = f"{run_name or self.project.name}_{index:04d}"
-            lines = self.project.netlist_content.splitlines(keepends=True)
-            directives = "".join(ParameterDirective(key, value).to_spice() + "\n"
-                                 for key, value in parameters.items())
-            content = lines[0].rstrip("\r\n") + "\n" + directives + "".join(lines[1:])
-            project = XyceProject(name, content, self.project.output_specs)
+        validate_timeout(timeout)
+        source = self.project
+        existing = existing_param_names(source.netlist_content)
+        lines = source.netlist_content.splitlines(keepends=True)
+        title = lines[0].rstrip("\r\n") + "\n"
+        body = "".join(lines[1:])
+
+        def execute(index: int, point: tuple[ParameterDirective, ...]) -> SweepRunResult:
+            name = f"{run_name or source.name}_{index:04d}"
+            parameters = {item.name: str(item.value) for item in point}
+            project = source._with_parameters(name, title, body, point)
             try:
                 result = project.run(xyce_path=xyce_path, base_out_dir=base_out_dir,
                                      run_name=name if run_name is not None else None,
@@ -165,28 +173,39 @@ class XyceParameterSweep:
         points = enumerate(self.points)
         if max_workers == 1:
             for index, parameters in points:
-                yield execute(index, _normalize_point(parameters, self._existing))
+                yield execute(index, _normalize_point(parameters, existing))
             return
 
         pending: list[Future[SweepRunResult]] = []
-        executor = ThreadPoolExecutor(max_workers=max_workers)
+        processes = SweepProcesses()
+        executor = ThreadPoolExecutor(max_workers=max_workers, initializer=active_sweep.set,
+                                      initargs=(processes,))
         try:
             for _ in range(max_workers):
                 point = next(points, None)
                 if point is None:
                     break
                 index, parameters = point
-                pending.append(executor.submit(execute, index, _normalize_point(parameters, self._existing)))
+                pending.append(executor.submit(execute, index, _normalize_point(parameters, existing)))
             while pending:
                 yield pending.pop(0).result()
                 point = next(points, None)
                 if point is not None:
                     index, parameters = point
-                    pending.append(executor.submit(execute, index, _normalize_point(parameters, self._existing)))
+                    pending.append(executor.submit(execute, index, _normalize_point(parameters, existing)))
+        except KeyboardInterrupt:
+            processes.interrupt()
+            raise
         finally:
-            for future in pending:
-                future.cancel()
-            executor.shutdown(wait=True, cancel_futures=True)
+            try:
+                # Keep Ctrl-C interruptible while close() waits for active points.
+                if pending:
+                    wait([future for future in pending if not future.cancel()])
+            except KeyboardInterrupt:
+                processes.interrupt()
+                raise
+            finally:
+                executor.shutdown(wait=True, cancel_futures=True)
 
     def run(self, *, xyce_path: str | None = None,
             base_out_dir: Path | str = "_xyce_runs", run_name: str | None = None,

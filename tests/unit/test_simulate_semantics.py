@@ -7,7 +7,7 @@ import sys
 import pytest
 
 from xyce_py import (
-    BehavioralSource, CircuitGraph, OutputSpec, Resistor, VoltageSource, XyceRunError,
+    BehavioralSource, CircuitGraph, MeasureDirective, OutputSpec, Resistor, VoltageSource, XyceRunError,
 )
 
 pytestmark = pytest.mark.unit
@@ -167,10 +167,23 @@ def test_legacy_simulate_and_inplace_are_removed(graph):
         graph.simulate_op(inplace=True)
 
 
-def test_simulation_shortcuts_preserve_native_analysis_arguments(graph):
-    assert ".TRAN 1u 1m 1n" in graph.simulate_transient("1u", "1m", "1n").netlist
-    assert ".AC LIN 5 1 10" in graph.simulate_ac("LIN", "5", "1", "10").netlist
-    assert ".DC V_src 1 3 1" in graph.simulate_dc("V_src", "1", "3", "1").netlist
+@pytest.mark.parametrize("method,args,cmd,analysis,suffix", [
+    ("simulate_op", (), ".OP", "DC", "ms0"),
+    ("simulate_transient", ("1u", "1m", "1n"), ".TRAN 1u 1m 1n", "TRAN", "mt0"),
+    ("simulate_ac", ("LIN", "5", "1", "10"), ".AC LIN 5 1 10", "AC", "ma0"),
+    ("simulate_dc", ("V_src", "1", "3", "1"), ".DC V_src 1 3 1", "DC", "ms0"),
+])
+def test_shortcuts_select_measurements_and_print_precision(graph, method, args, cmd, analysis, suffix):
+    for kind in ("TRAN", "AC", "DC"):
+        graph.add_measurement(kind, "peak", lambda n: f"MAX V({n['out']})")
+        graph.add_directive(MeasureDirective(kind, "low", "MIN V(N_1)"))
+    result = getattr(graph, method)(*args, precision=16)
+    assert cmd in result.netlist
+    assert "FILE=output.csv PRECISION=16 V(N_1)" in result.netlist
+    assert result.netlist.count(".MEASURE") == 2
+    assert f".MEASURE {analysis} peak MAX V(N_2)" in result.netlist
+    assert f".MEASURE {analysis} low MIN V(N_1)" in result.netlist
+    assert result.output("measurements").path.name == f"circuit.cir.{suffix}"
 
 
 @pytest.mark.parametrize("call", [

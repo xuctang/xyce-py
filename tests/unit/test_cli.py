@@ -136,7 +136,7 @@ def test_cli_run_can_discard_run_dir_and_use_target_dir(monkeypatch, tmp_path):
 def test_cli_run_returns_xyce_error_code_and_writes_error(monkeypatch, tmp_path, capsys):
     netlist_path = tmp_path / "case.cir"
     netlist_path.write_text("* test\n.END\n")
-    fake_project = _FakeProject("case", error=XyceRunError("solver failed", returncode=7))
+    fake_project = _FakeProject("case", error=XyceRunError("solver failed", returncode=7, run_dir=tmp_path))
     monkeypatch.setattr(cli.XyceProject, "from_file", staticmethod(lambda *args, **kwargs: fake_project))
 
     exit_code = cli.main(["run", str(netlist_path)])
@@ -144,6 +144,7 @@ def test_cli_run_returns_xyce_error_code_and_writes_error(monkeypatch, tmp_path,
     captured = capsys.readouterr()
     assert exit_code == 7
     assert "solver failed" in captured.err
+    assert str(tmp_path) in captured.err
     assert captured.out == ""
 
 

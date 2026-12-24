@@ -8,6 +8,22 @@
 - Supply solver options at construction. The compiler leaves device GMIN to Xyce unless you specify it. For an explicit conductance use `solver_params={"DEVICE": {"GMIN": "1e-8"}}` only when that value belongs to your model. Keep the model settings and Xyce version with reproducibility records.
 - A `PrintDirective` supplies its own CSV declaration. Give multiple prints distinct names and files. Omit precision for Xyce defaults. Aliases for the same file and reader share a frame, so use `.copy()` for independent edits. Use `read_csv_output(path)` for complete waveform files. Use `parse_measurements(path.read_text())` in place of `read_measurements`. A reported FAILED value retains its text and has no numeric value.
 
+## Circuit identity and initial conditions
+
+Use node attributes such as `is_device` and `is_hidden` to inspect internal NetworkX nodes. Internal keys are opaque. A BJT and a MOSFET can share a suffix because their native instance names differ. Keep one reference node. `graph.validate_connectivity()` checks the visible graph on request. Compilation allows internally grounded subcircuits and connections added by native statements. Electrical solvability depends on the complete model.
+
+A capacitor midpoint can be structurally connected and still have no DC path. For a prescribed initial charge, supply the circuit's initial conditions and the appropriate transient command. An operating-point voltage alone does not establish that charge. Check solver diagnostics and print the control variables needed to verify each trajectory.
+
+Numeric arguments represent values. Use strings for native expressions, including `VoltageSource("src", "{VDD}")` together with a VDD parameter. Use the same scalar for matching sources and parameters. Numeric inputs must be finite. Non-finite markers reported by the simulator remain visible in waveform data.
+
+## Selecting outputs
+
+- Use `precision=17` on a simulation shortcut when closely spaced times must remain distinct. Supply `.OPTIONS MEASURE MEASDGT=16` separately if a measurement needs extra digits. These are explicit examples. Omit them to use simulator defaults.
+- PrintDirective always requests a numeric CSV. Drop the former `output_format` argument. Use a native PRINT line and an explicit output for other formats. A single writer may have several reader aliases. Use a text output for tables with nonnumeric fields.
+- Graph measurement names must be unique within each analysis, ignoring case. Shortcuts select their own analysis, with OP using DC. When several analyses have registered measurements, specify `analysis_type="TRAN"` on `compile_body` or `compile_project` for a transient deck. Native MeasureDirective expressions still need an explicit text output.
+- An automatic graph measurement has the name `measurements` for one ordinary report. With multiple numbered files, use `result.measurements("measurements[0]")` and inspect `result.outputs` for the available step numbers. An explicit `OutputSpec.text("last", "circuit.cir.mt2")` selects just that report for TRAN. AC and DC use ma and ms respectively.
+- For a native continuous measurement declare its specific output, for example `OutputSpec.text("crossings", "circuit.cir_count.mt0")`. Call `parse_measurement_records(result.output("crossings").text)` to get each event in file order, including repeated names. `parse_measurements` is the unique-name mapping for a single report. Numeric text is evidence of what the file contained. Native failure-reporting options such as MEASFAIL can affect that text.
+
 ## Analysis directives
 
 ```python
@@ -16,7 +32,7 @@ hb_options = ".OPTIONS HBINT NUMFREQ=5"
 step = ".STEP RLOAD 1k 10k 1k"
 ```
 
-Keep top-level statements at the left margin. For input-referred noise, supply an AC excitation such as `V1 in 0 DC 0 AC 1` with `.NOISE V(out) V1 DEC 10 1 1e6`. Use native blocks for subcircuits, initial conditions, time integration options and joint DC DATA paths. Preserve the order of continuation rows. A native STEP can restart TIME and produce multiple measurement files. Declare each expected file explicitly in a raw project or retain the directory and inspect the set. A single report cannot represent every step.
+Keep top-level statements at the left margin. For input-referred noise, supply an AC excitation such as `V1 in 0 DC 0 AC 1` with `.NOISE V(out) V1 DEC 10 1 1e6`. Use native blocks for subcircuits, initial conditions, time integration options and joint DC DATA paths. Preserve the order of continuation rows. A native STEP can restart TIME and produce multiple measurement files. Declare each expected file explicitly in a raw project or retain the directory and inspect the set. A single report cannot represent every step. Native DC DATA can follow different roots of a nonlinear equation in opposite directions. Keep each continuation path in one invocation, and reserve independent scans for points that can start from scratch.
 
 ## Execution
 

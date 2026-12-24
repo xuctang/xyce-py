@@ -2,18 +2,136 @@ from __future__ import annotations
 
 from collections.abc import Hashable, Iterable, Mapping
 from copy import copy, deepcopy
-from typing import TYPE_CHECKING
 from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Literal
 
 import networkx as nx
 
 from ._validation import FrozenMapping, owned_items, validate_non_empty_string
-from .directives import PrintDirective, existing_param_names
-from .models import BehavioralSource, _copy_graph
-from .outputs import OutputSpec, normalize_output_specs
+from .directives import (
+    MeasureDirective, OptionsDirective, PrintDirective,
+    _normalize_analysis_type, validate_directive_blocks, validate_directive_text,
+)
+from .models import BehavioralSource, NodeRenderer, _copy_graph
+from .outputs import OutputSpec, _AutoMeasurement, measurement_index, normalize_output_specs
 
 if TYPE_CHECKING:
     from .netlists import XyceProject
+
+
+_MEASUREMENT_SUFFIXES = {"TRAN": "mt", "AC": "ma", "DC": "ms"}
+
+
+def _measurement_analysis(analysis_type: str) -> str:
+    analysis = _normalize_analysis_type(analysis_type)
+    if analysis == "OP":
+        return "DC"
+    if analysis not in _MEASUREMENT_SUFFIXES:
+        raise ValueError("Graph measurement analysis_type must be TRAN, AC, DC, or OP.")
+    return analysis
+
+
+@dataclass(frozen=True)
+class _InternalNode:
+    kind: Literal["device", "hidden"]
+    key: int | str
+
+
+@dataclass(frozen=True)
+class _GraphMeasurement:
+    analysis_type: str
+    name: str
+    expression: NodeRenderer
+
+
+def _register_measurement(
+    seen: set[tuple[str, str]], item: MeasureDirective | _GraphMeasurement,
+) -> None:
+    key = (item.analysis_type, item.name.upper())
+    if key in seen:
+        raise ValueError(f"Duplicate {item.analysis_type} measurement name: {item.name!r}.")
+    seen.add(key)
+
+
+def _directive_text(item: object) -> str:
+    if not isinstance(item, str):
+        to_spice = getattr(item, "to_spice", None)
+        if not callable(to_spice):
+            raise TypeError("directives must be strings, renderers, or objects with to_spice().")
+        item = to_spice()
+    return validate_directive_text(item)
+
+
+@dataclass(frozen=True)
+class _Declarations:
+    blocks: tuple[str, ...]
+    options: tuple[OptionsDirective, ...]
+    measurements: frozenset[tuple[str, str]]
+    prints: tuple[OutputSpec, ...]
+    analysis: str | None
+    collect: bool
+
+
+def _render_directives(
+    items: Iterable[object], mapping: Mapping[Hashable, str],
+    analysis: str | None, body: _Declarations | None = None,
+) -> _Declarations:
+    lines: list[str] = []
+    options: list[OptionsDirective] = []
+    measurements = set(body.measurements) if body else set()
+    prints = list(body.prints) if body else []
+    paths = {Path(spec.path) for spec in prints}
+    collect = False
+    selected = analysis
+    for item in items:
+        if body is None and isinstance(item, str):
+            # The graph owns validated literal blocks. Renderers and the tail are fresh.
+            lines.append(item)
+            continue
+        if callable(item):
+            item = item(mapping)
+        if isinstance(item, (_GraphMeasurement, MeasureDirective)):
+            if item.analysis_type in _MEASUREMENT_SUFFIXES:
+                if analysis and item.analysis_type != analysis and body is None:
+                    continue
+                if selected and item.analysis_type != selected:
+                    raise ValueError("Select one measurement analysis with analysis_type.")
+                selected = item.analysis_type
+            _register_measurement(measurements, item)
+            if isinstance(item, _GraphMeasurement):
+                collect = True
+                item = MeasureDirective(item.analysis_type, item.name, item.expression(mapping))
+        elif isinstance(item, PrintDirective):
+            spec = item.output_spec()
+            path = Path(spec.path)
+            if path in paths:
+                raise ValueError(f"Duplicate PRINT output path: {spec.path!r}.")
+            paths.add(path)
+            prints.append(spec)
+        elif isinstance(item, OptionsDirective):
+            options.append(item)
+        lines.append(_directive_text(item))
+    return _Declarations(
+        tuple(lines), tuple(options), frozenset(measurements), tuple(prints), selected, collect,
+    )
+
+
+def _project_outputs(
+    explicit: Iterable[OutputSpec], prints: tuple[OutputSpec, ...], families: tuple[str, ...],
+) -> tuple[OutputSpec, ...]:
+    specs = {spec.name: spec for spec in normalize_output_specs(explicit)}
+    for writer in prints:
+        reader = specs.get(writer.name)
+        if reader and (reader.kind != writer.kind or Path(reader.path) != Path(writer.path)):
+            raise ValueError(f"Duplicate output spec name: {writer.name!r}.")
+        specs[writer.name] = writer
+    outputs = list(specs.values())
+    for prefix in families:
+        if not any(spec.kind == "text" and measurement_index(prefix, str(Path(spec.path))) is not None
+                   for spec in outputs):
+            outputs.append(_AutoMeasurement("measurements", prefix + "0", "text"))
+    return tuple(outputs)
 
 
 @dataclass(frozen=True)
@@ -21,10 +139,19 @@ class _Deck:
     lines: tuple[str, ...]
     user_to_spice_node: Mapping[Hashable, str]
     spice_to_user_node: Mapping[str, Hashable]
-    measurement_analyses: tuple[str, ...]
+    _declarations: _Declarations
 
-    output_specs: tuple[OutputSpec, ...]
-    _directive_count: int
+    @property
+    def measurement_analyses(self) -> tuple[str, ...]:
+        """Return the selected graph measurement families for automatic collection."""
+        if self._declarations.collect and self._declarations.analysis is not None:
+            return (self._declarations.analysis,)
+        return ()
+
+    @property
+    def output_specs(self) -> tuple[OutputSpec, ...]:
+        """Return the outputs declared by graph PRINT directives."""
+        return self._declarations.prints
 
     def to_project(
         self,
@@ -32,86 +159,41 @@ class _Deck:
         simulation_directives: Iterable[object],
         output_specs: Iterable[OutputSpec] = (),
     ) -> XyceProject:
-        """Compose directives and declared outputs, appending one .END.
+        """Append native analysis directives and one .END to the selected body.
 
-        Graph measurements in native STEP runs require explicit output specs,
-        since one measurement file does not represent all steps.
+        Explicit text outputs for a measurement family select just those reports.
         """
         from .netlists import XyceProject
 
         items = owned_items(simulation_directives, "simulation_directives")
         if not items:
             raise ValueError("simulation_directives must be a non-empty iterable.")
-        specs = list(normalize_output_specs(output_specs))
-        for spec in self.output_specs:
-            if spec not in specs:
-                specs.append(spec)
-        directives = [_render_directive(item, self.user_to_spice_node, specs) for item in items]
-        blocks = (*self.lines[1:1+self._directive_count], *directives)
-        if self.measurement_analyses:
-            stepped = any(
-                line.strip().split(maxsplit=1)[0].upper() == ".STEP"
-                for block in blocks for line in block.splitlines()
-                if line.strip() and not line.lstrip().startswith("*")
-            )
-            suffixes = {"TRAN": "mt0", "AC": "ma0", "DC": "ms0"}
-            for analysis in self.measurement_analyses:
-                path = f"circuit.cir.{suffixes[analysis]}"
-                if any(spec.path == path and spec.kind == "text" for spec in specs):
-                    continue
-                if stepped:
-                    raise ValueError(
-                        "Native .STEP graph measurements require explicit output_specs; "
-                        "one measurement file does not represent all steps."
-                    )
-                output_name = "measurements" if len(self.measurement_analyses) == 1 else f"measurements_{analysis.lower()}"
-                specs.append(OutputSpec.text(output_name, path))
-        _validate_top_level_parameters(blocks)
-        return XyceProject(
-            name,
-            "\n".join((*self.lines, *directives, ".END")) + "\n",
-            output_specs=normalize_output_specs(specs),
+        body = self._declarations
+        tail = _render_directives(items, self.user_to_spice_node, body.analysis, body)
+        validate_directive_blocks(
+            (*self.lines[1:], *tail.blocks), managed_options=(*body.options, *tail.options),
         )
-
-
-def _render_directive(item: object, mapping: Mapping[Hashable, str], specs: list[OutputSpec]) -> str:
-    if callable(item):
-        item = item(mapping)
-    if isinstance(item, PrintDirective):
-        spec = item.output_spec()
-        if spec not in specs:
-            specs.append(spec)
-    if not isinstance(item, str):
-        to_spice = getattr(item, "to_spice", None)
-        if not callable(to_spice):
-            raise TypeError("directives must be strings, renderers, or objects with to_spice().")
-        item = to_spice()
-    text = validate_non_empty_string(item, "directive").strip("\r\n")
-    for line in text.splitlines():
-        stripped = line.strip()
-        if stripped and not stripped.startswith("*") and stripped.split(maxsplit=1)[0].upper() == ".END":
-            raise ValueError("directives must not include '.END'; to_project appends it.")
-    return text
-
-
-def _validate_top_level_parameters(blocks: Iterable[str]) -> None:
-    existing_param_names("*\n" + "\n".join(blocks))
+        families = tuple(f"circuit.cir.{_MEASUREMENT_SUFFIXES[a]}" for a in self.measurement_analyses)
+        return XyceProject(
+            name, "\n".join((*self.lines, *tail.blocks, ".END")) + "\n",
+            output_specs=_project_outputs(output_specs, tail.prints, families),
+            _measurement_families=families,
+        )
 
 
 @dataclass(frozen=True)
 class NetlistBody(_Deck):
-    """Native lines and node identities with isolated original and expanded circuits."""
+    """Use CircuitGraph.compile_body() to obtain native lines, node maps and isolated circuit snapshots."""
 
     expanded_graph: nx.MultiDiGraph
     original_graph: nx.MultiDiGraph
 
 
 class _NetlistCompiler:
-    def __init__(self, graph: nx.MultiDiGraph, directives: Iterable[object],
-                 analyses: tuple[str, ...]) -> None:
+    def __init__(
+        self, graph: nx.MultiDiGraph, directives: Iterable[object], analysis: str | None,
+    ) -> None:
         self.graph = graph
-        self.directives = directives
-        self.analyses = analyses
         names: dict[Hashable, str] = {}
         index = 1
         for key, data in graph.nodes(data=True):
@@ -123,60 +205,65 @@ class _NetlistCompiler:
                 names[key] = f"N_{index}"
                 index += 1
         self.names = FrozenMapping(names)
+        self.declarations = _render_directives(directives, self.names, analysis)
 
-    def compile_body(self) -> NetlistBody:
-        original = _copy_graph(self.graph)
+    def compile_body(self, *, standalone: bool = True) -> NetlistBody:
+        resolved: dict[int, object] = {}
+        deck = self._render(resolved)
+        if standalone:
+            validate_directive_blocks(deck.lines[1:], managed_options=deck._declarations.options)
+        original = _copy_graph(self.graph, resolved)
         expanded = original.__class__()
         memo = {id(node): node for node in original}
         expanded.graph.update(deepcopy(original.graph, memo))
         expanded.add_nodes_from(
             (node, deepcopy(data, memo)) for node, data in original.nodes(data=True)
         )
-        deck = self._render(original, expanded)
+        for a, b, key, data in original.edges(keys=True, data=True):
+            if data.get("is_device_link") or len(data["elements"]) == 1:
+                expanded.add_edge(a, b, key=key, **deepcopy(data, memo))
+                continue
+            previous = a
+            for i, element in enumerate(data["elements"], 1):
+                target = b
+                if i < len(data["elements"]):
+                    native = self._series_node(a, b, key, i)
+                    target = _InternalNode("hidden", native)
+                    expanded.add_node(target, is_hidden=True, spice_name=native)
+                expanded.add_edge(previous, target, elements=[deepcopy(element, memo)])
+                previous = target
         return NetlistBody(deck.lines, deck.user_to_spice_node, deck.spice_to_user_node,
-                           deck.measurement_analyses, deck.output_specs, deck._directive_count, expanded, original)
+                           deck._declarations, expanded, original)
 
     def compile_project(self, name: str, directives: Iterable[object],
                         specs: Iterable[OutputSpec]) -> XyceProject:
-        return self._render(self.graph, None).to_project(name, directives, specs)
+        return self._render(None).to_project(name, directives, specs)
 
-    def _render(self, graph: nx.MultiDiGraph, expanded: nx.MultiDiGraph | None) -> _Deck:
-        lines = ["* Generated Circuit"]
-        specs: list[OutputSpec] = []
-        lines.extend(_render_directive(item, self.names, specs) for item in self.directives)
-        directive_count = len(lines) - 1
-        _validate_top_level_parameters(lines)
-        for a, b, key, data in graph.edges(keys=True, data=True):
+    def _series_node(self, a: Hashable, b: Hashable, key: Hashable, index: int) -> str:
+        return f"_INT_{self.names[a]}_{self.names[b]}_{key}_step{index}"
+
+    def _render(self, resolved: dict[int, object] | None) -> _Deck:
+        declarations = self.declarations
+        lines = ["* Generated Circuit", *declarations.blocks]
+        for a, b, key, data in self.graph.edges(keys=True, data=True):
             if data.get("is_device_link"):
-                if expanded is not None:
-                    expanded.add_edge(a, b, key=key, **deepcopy(data))
                 continue
-            left, right = self.names[a], self.names[b]
+            start, right = self.names[a], self.names[b]
             elements = data["elements"]
-            previous = a
-            start = left
             for i, element in enumerate(elements, 1):
                 if isinstance(element, BehavioralSource) and callable(element.equation):
                     equation = validate_non_empty_string(element.equation(self.names), "equation")
-                    if expanded is None:
-                        element = copy(element)
-                    element.equation = equation
-                last = i == len(elements)
-                end = right if last else f"_INT_{left}_{right}_{key}_step{i}"
+                    source = copy(element)
+                    source.equation = equation
+                    if resolved is not None:
+                        resolved[id(element)] = deepcopy(source)
+                    element = source
+                end = right if i == len(elements) else self._series_node(a, b, key, i)
                 lines.append(element.to_spice(start, end))
-                if expanded is not None:
-                    target = b if last else end
-                    if not last:
-                        expanded.add_node(target, is_hidden=True)
-                    if len(elements) == 1:
-                        expanded.add_edge(a, b, key=key, **deepcopy(data))
-                    else:
-                        expanded.add_edge(previous, target, elements=[deepcopy(element)])
-                    previous = target
                 start = end
-        for _, data in graph.nodes(data=True):
+        for _, data in self.graph.nodes(data=True):
             if data.get("is_device"):
                 terminals = [self.names[node] for node in data["ordered_nodes"]]
                 lines.append(data["device_obj"].to_spice(terminals))
         return _Deck(tuple(lines), self.names,
-                     FrozenMapping({v: k for k, v in self.names.items()}), self.analyses, tuple(specs), directive_count)
+                     FrozenMapping({v: k for k, v in self.names.items()}), declarations)

@@ -196,3 +196,153 @@ def test_default_runs_use_distinct_directories(monkeypatch, tmp_path):
     first = project.run(xyce_path=sys.executable, base_out_dir=tmp_path)
     second = project.run(xyce_path=sys.executable, base_out_dir=tmp_path)
     assert first.run_dir != second.run_dir
+
+
+def test_native_end_requires_active_top_level_statement():
+    for text in [".END\n", "* native\n  .END\n", "* native\n.SUBCKT x a\n.END\n.ENDS\n"]:
+        with pytest.raises(ValueError, match="END"):
+            XyceProject("native", text)
+    XyceProject("native", "* native\n.end; comment\n")
+
+
+def test_named_run_rejects_external_alias_before_creating_directories(monkeypatch, tmp_path):
+    calls = install_solver(monkeypatch)
+    base = tmp_path / "runs"
+    outside = tmp_path / "user"
+    base.mkdir()
+    outside.mkdir()
+    try:
+        (base / "alias").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks unavailable")
+    with pytest.raises(ValueError, match="escapes"):
+        XyceProject("native", NETLIST).run(
+            xyce_path=sys.executable, base_out_dir=base, run_name="alias/child")
+    assert not calls and not list(outside.iterdir())
+
+
+def test_cleanup_keeps_caller_prn_and_shares_read_aliases(monkeypatch, tmp_path):
+    install_solver(monkeypatch, files={"data.csv": "V(1)\n1\n"})
+    existing = tmp_path / "data.prn"
+    existing.write_text("caller")
+    project = XyceProject("native", NETLIST, (
+        OutputSpec.csv("a", "data.csv"), OutputSpec.csv("b", "./data.csv")))
+    result = project.run(xyce_path=sys.executable, base_out_dir=tmp_path.parent,
+                         run_name=tmp_path.name, keep_run_dir=False)
+    assert result.output("a").frame is result.output("b").frame
+    assert existing.read_text() == "caller"
+    assert not (tmp_path / "data.csv").exists()
+
+
+@pytest.mark.parametrize("alias", ["CIRCUIT.CIR", "OUT.CSV", "./out.csv"])
+def test_output_aliases_follow_target_filesystem(monkeypatch, tmp_path, alias):
+    from xyce_py import PrintDirective
+
+    probe = tmp_path / "probe"
+    probe.touch()
+    insensitive = (tmp_path / "PROBE").exists()
+    files = {alias: "V(1)\n1\n", "out.csv": "I(V1)\n2\n"}
+    calls = install_solver(monkeypatch, files=files)
+    specs = (PrintDirective("DC", ["I(V1)"], file="out.csv").output_spec(),
+             PrintDirective("DC", ["V(1)"], file=alias, name="v").output_spec())
+    project = XyceProject("native", NETLIST, specs)
+    if insensitive or alias == "./out.csv":
+        with pytest.raises(ValueError):
+            project.run(xyce_path=sys.executable, target_dir=tmp_path)
+        assert not calls
+        assert list(tmp_path.iterdir()) == [probe]
+    else:
+        result = project.run(xyce_path=sys.executable, target_dir=tmp_path)
+        assert result.netlist_path.read_text() == NETLIST
+        assert result.output("v").frame.iloc[0, 0] == 1
+
+
+@pytest.fixture
+def measuring_graph():
+    from xyce_py import CircuitGraph, VoltageSource
+
+    graph = CircuitGraph()
+    graph.add_node("gnd", is_ground=True)
+    graph.add_branch("a", "gnd", [VoltageSource("s", 1)])
+    graph.add_measurement("TRAN", "peak", lambda n: f"MAX V({n['a']})")
+    return graph
+
+
+def test_existing_auto_measurements_are_never_reused_or_removed(tmp_path, measuring_graph):
+    project = measuring_graph.compile_project("native", [".TRAN 1u 2u"])
+    existing = tmp_path / "circuit.cir.mt3"
+    existing.write_text("PEAK = 42")
+    with pytest.raises(FileExistsError, match="mt3"):
+        project.run(xyce_path=sys.executable, target_dir=tmp_path, keep_run_dir=False)
+    assert existing.read_text() == "PEAK = 42"
+    assert not (tmp_path / "circuit.cir").exists()
+
+
+@pytest.mark.parametrize("indices", [(2,), (0, 2)])
+def test_auto_reports_load_before_caller_directory_cleanup(monkeypatch, tmp_path, indices, measuring_graph):
+    project = measuring_graph.compile_project("native", [".TRAN 1u 2u"])
+
+    def execute(args, *, xyce_path, cwd, timeout):
+        for index in indices:
+            (cwd / f"circuit.cir.mt{index}").write_text(f"PEAK = {index}")
+        return XyceProcessResult((xyce_path, *args), cwd, 0, "out", "err", 0.25)
+
+    monkeypatch.setattr(netlists, "run_xyce", execute)
+    result = project.run(xyce_path=sys.executable, target_dir=tmp_path, keep_run_dir=False)
+    assert tmp_path.is_dir() and not list(tmp_path.iterdir())
+    assert result.measurements("measurements[2]")["PEAK"].value == 2
+    if len(indices) == 1:
+        assert result.measurements()["PEAK"].value == 2
+    else:
+        with pytest.raises(ValueError, match=r"measurements\[0\].*measurements\[2\]"):
+            result.measurements()
+
+
+def test_print_writer_cannot_overwrite_auto_report(tmp_path, measuring_graph):
+    from xyce_py import PrintDirective
+
+    writer = PrintDirective("TRAN", ["V(1)"], file="circuit.cir.mt1")
+    project = measuring_graph.compile_project("native", [".TRAN 1u 2u", writer])
+    with pytest.raises(ValueError, match="mt1"):
+        project.run(xyce_path=sys.executable, target_dir=tmp_path)
+    assert not list(tmp_path.iterdir())
+
+
+def test_output_parent_aliases_rollback_only_new_directories(tmp_path, monkeypatch):
+    calls = install_solver(monkeypatch)
+    nested = tmp_path / "caller"
+    nested.mkdir()
+    if not (tmp_path / "CALLER").exists():
+        pytest.skip("case-sensitive filesystem")
+    project = XyceProject("native", NETLIST, (
+        OutputSpec.text("report", "caller/results.csv"),
+        OutputSpec.text("nested", "caller/RESULTS.CSV/sub/data")))
+    with pytest.raises(ValueError, match="parent"):
+        project.run(xyce_path=sys.executable, target_dir=tmp_path)
+    assert not calls
+    assert not list(nested.iterdir())
+    assert not (tmp_path / "circuit.cir").exists()
+
+
+@pytest.mark.parametrize("occupied", ["file", "writer"])
+def test_explicit_report_subset_still_protects_other_steps(tmp_path, measuring_graph, monkeypatch, occupied):
+    from xyce_py import PrintDirective
+
+    calls = install_solver(monkeypatch)
+    directives = [".STEP V_s 1 2 1", ".TRAN 1u 2u"]
+    first = tmp_path / "circuit.cir.mt0"
+    if occupied == "file":
+        first.write_text("previous")
+    else:
+        directives.append(PrintDirective("TRAN", ["V(N_1)"], file=first.name))
+    project = measuring_graph.compile_project(
+        "subset", directives, [OutputSpec.text("second", "circuit.cir.mt1")]
+    )
+    with pytest.raises((FileExistsError, ValueError), match="mt0"):
+        project.run(xyce_path=sys.executable, target_dir=tmp_path)
+    assert not calls
+    assert not (tmp_path / "circuit.cir").exists()
+    if occupied == "file":
+        assert first.read_text() == "previous"
+    else:
+        assert not first.exists()

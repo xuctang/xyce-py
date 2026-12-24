@@ -1,8 +1,12 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Mapping
-from numbers import Real
+from fractions import Fraction
+from math import isfinite
+from numbers import Integral
 from typing import Generic, TypeVar
+
+from pandas.api.types import is_float
 
 K = TypeVar("K")
 V = TypeVar("V")
@@ -35,16 +39,30 @@ def validate_non_empty_string(value: object, field_name: str) -> str:
     return value
 
 
-def validate_real(value: object, field_name: str) -> Real:
-    if isinstance(value, bool) or not isinstance(value, Real):
-        raise TypeError(f"{field_name} must be numeric.")
-    return value
-
-
 def format_spice_value(value: object, field_name: str) -> str:
+    """Emit exact integers, binary64 literals or caller-owned SPICE expressions."""
     if isinstance(value, str):
         return validate_non_empty_string(value, field_name)
-    return str(validate_real(value, field_name))
+    if isinstance(value, Integral) and not isinstance(value, bool):
+        return str(int(value))
+    if isinstance(value, Fraction):
+        if value.denominator == 1:
+            return str(value.numerator)
+        try:
+            number = float(value)
+        except OverflowError as exc:
+            raise ValueError(f"{field_name} exceeds the floating-point range.") from exc
+        if number == 0:
+            raise ValueError(f"{field_name} underflows the floating-point range.")
+    elif is_float(value):
+        number = float(value)
+        if not isfinite(number):
+            raise ValueError(f"{field_name} must be finite.")
+        if number != value:
+            raise ValueError(f"{field_name} cannot be represented exactly as a float.")
+    else:
+        raise TypeError(f"{field_name} must be numeric or a SPICE string.")
+    return repr(number)
 
 
 def owned_items(items: Iterable[V], field_name: str) -> tuple[V, ...]:

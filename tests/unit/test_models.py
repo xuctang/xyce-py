@@ -1,5 +1,9 @@
 from __future__ import annotations
+from fractions import Fraction
 from pathlib import Path
+
+import numpy as np
+from xyce_py import OptionsDirective, ParameterDirective, read_csv_output
 from xyce_py import OutputArtifact, OutputSpec, XyceProjectResult, XyceProcessResult
 from dataclasses import asdict
 import networkx as nx
@@ -210,8 +214,8 @@ def test_passive_models_reject_invalid_value_like_inputs(model_cls, bad_value):
         model_cls('x1', bad_value)
 
 @pytest.mark.parametrize('source_cls', [VoltageSource, CurrentSource])
-@pytest.mark.parametrize('bad_dc_value', [None, True, False, '1', object()])
-def test_source_models_reject_non_numeric_dc_values(source_cls, bad_dc_value):
+@pytest.mark.parametrize('bad_dc_value', [None, True, False, object()])
+def test_source_models_reject_unsupported_dc_values(source_cls, bad_dc_value):
     with pytest.raises(TypeError):
         source_cls('src', bad_dc_value)
 
@@ -376,3 +380,53 @@ def test_projection_uses_complete_native_complex_pairs_and_ignores_derived_quant
     assert solved.nodes["complex"]["solved_voltage"] == complex(1, -2)
     assert "solved_voltage" not in solved.nodes["derived"]
     assert "solved_voltage" not in solved.nodes["partial"]
+
+
+@pytest.mark.parametrize("value, token", [
+    (np.float16(1.1), "1.099609375"),
+    (np.float32(1.2), "1.2000000476837158"),
+    (np.uint64(2**64 - 1), "18446744073709551615"),
+    (10**350 + 1, str(10**350 + 1)),
+    (Fraction(1, 3), "0.3333333333333333"),
+    (Fraction(2**60 + 1), "1152921504606846977"),
+    ("{VDD}", "{VDD}"),
+])
+def test_same_scalar_has_one_spice_representation(value, token):
+    for model in (VoltageSource, CurrentSource, Capacitor, Inductor, Resistor):
+        assert model("x", value).to_spice("n", "0").endswith(f" {token}")
+    assert ParameterDirective("ref", value).to_spice() == f".PARAM ref={token}"
+    assert OptionsDirective("DEVICE", {"GMIN": value}).to_spice() == f".OPTIONS DEVICE GMIN={token}"
+
+
+@pytest.mark.parametrize("value, error", [
+    (True, TypeError), (np.bool_(False), TypeError), (float("nan"), ValueError),
+    (np.float32("-inf"), ValueError), (float("inf"), ValueError),
+    (Fraction(1, 10**400), ValueError),
+])
+def test_invalid_numeric_input_cannot_escape_through_an_edited_model(value, error):
+    for model, field in ((VoltageSource, "dc_value"), (CurrentSource, "dc_value"), (Resistor, "value")):
+        with pytest.raises(error):
+            model("x", value)
+        edited = model("x", 1)
+        setattr(edited, field, value)
+        with pytest.raises(error):
+            edited.to_spice("n", "0")
+    with pytest.raises(error):
+        ParameterDirective("ref", value)
+
+
+def test_duplicate_header_identity_survives_column_selection_and_reordering(tmp_path):
+    path = tmp_path / "waves.csv"
+    path.write_text("V(N_1),V(N_1),V(N_1).1,V(N_2)\n1,2,3,4\n")
+    frame = read_csv_output(path)
+    assert list(frame) == ["V(N_1)", "V(N_1).2", "V(N_1).1", "V(N_2)"]
+    graph = nx.MultiDiGraph()
+    graph.add_nodes_from(["a", "b"])
+    result = SolveResult(graph, graph.copy(), "", {"N_1": "a", "N_2": "b"}, _project_result(frame))
+    assert list(result.translated_waveforms()) == ["V(a)", "V(a).2", "V(N_1).1", "V(b)"]
+    with pytest.raises(ValueError, match="Multiple voltage"):
+        result.solved_graph()
+    selected = frame.iloc[:, [3, 2, 1]]
+    result = SolveResult(graph, graph.copy(), "", result.spice_to_user_node, _project_result(selected))
+    assert list(result.translated_waveforms()) == ["V(b)", "V(N_1).1", "V(a).2"]
+    assert result.solved_graph().nodes["a"]["solved_voltage"] == 2

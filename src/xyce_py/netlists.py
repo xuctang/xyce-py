@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from contextlib import ExitStack
+from copy import copy
+from dataclasses import dataclass, field
 from pathlib import Path
 import shutil
 import tempfile
@@ -9,23 +11,102 @@ from types import MappingProxyType
 from typing import Any
 
 from ._validation import validate_non_empty_string as _validate_non_empty_string
-from .engine import XyceProcessResult, XyceRunError, _resolve_xyce_executable, run_xyce
+from .directives import ParameterDirective, has_top_level_end
+from .engine import XyceProcessResult, XyceRunError, _resolve_xyce_executable, run_xyce, validate_timeout
 from .measurements import MeasurementResult, parse_measurements
 from .outputs import (
     OutputArtifact,
     OutputSpec,
+    _AutoMeasurement,
+    _PrintOutput,
     collect_output_artifacts,
+    measurement_files,
     normalize_output_specs,
     validate_relative_output_path,
 )
 
 
-def _netlist_has_end(netlist_content: str) -> bool:
-    for line in netlist_content.splitlines():
-        stripped = line.strip()
-        if stripped and not stripped.startswith("*") and stripped.split(maxsplit=1)[0].upper() == ".END":
-            return True
-    return False
+def _run_directory(base_out_dir: Path | str, run_name: str | None,
+                   target_dir: Path | None) -> tuple[Path, bool]:
+    if target_dir is not None:
+        target = Path(target_dir).resolve()
+        target.mkdir(parents=True, exist_ok=True)
+        return target, False
+
+    base = Path(base_out_dir).resolve()
+    if run_name is None:
+        base.mkdir(parents=True, exist_ok=True)
+        return Path(tempfile.mkdtemp(prefix="run-", dir=base)), True
+
+    target = (base / run_name).resolve()
+    if not target.is_relative_to(base) or target == base:
+        raise ValueError(f"Run target escapes base output directory: {target}")
+    try:
+        target.mkdir(parents=True)
+    except FileExistsError:
+        if not target.is_dir():
+            raise
+        return target, False
+    return target, True
+
+
+def _write_input(
+    netlist_path: Path, content: str, specs: tuple[OutputSpec, ...], reports: tuple[str, ...],
+) -> None:
+    run_dir = netlist_path.parent
+    paths = {netlist_path}
+    writers = []
+    for spec in specs:
+        path = spec.resolve_path(run_dir)
+        if path == netlist_path:
+            raise ValueError("Output paths must not overwrite the input circuit.cir netlist.")
+        if not path.resolve().is_relative_to(run_dir):
+            raise ValueError(f"Run target escapes run directory: {path}")
+        if isinstance(spec, _PrintOutput):
+            writers.append(path)
+        paths.add(path)
+    for path in paths:
+        if any(parent in paths for parent in path.parents):
+            raise ValueError("Managed run files cannot be parent directories of other files.")
+        if path.exists() or path.is_symlink():
+            raise FileExistsError(f"Run target already exists: {path}. Choose a new run directory.")
+
+    # Exclusive creates expose case and Unicode aliases on the actual volume.
+    with ExitStack() as rollback:
+        handle = netlist_path.open("x", encoding="utf-8")
+        rollback.callback(netlist_path.unlink)
+        with handle, ExitStack() as probes:
+            outputs = paths - {netlist_path}
+            for path in outputs:
+                missing = []
+                parent = path.parent
+                while parent != run_dir and not parent.exists():
+                    missing.append(parent)
+                    parent = parent.parent
+                if not parent.is_dir():
+                    raise ValueError(f"Managed file cannot be a parent directory: {parent}")
+                for directory in reversed(missing):
+                    directory.mkdir()
+                    rollback.callback(directory.rmdir)
+            for path in outputs:
+                if path.is_dir():
+                    raise ValueError(f"Managed file aliases a parent directory: {path}")
+                if path.exists() and path.samefile(netlist_path):
+                    raise ValueError(f"Output path aliases the input circuit.cir netlist: {path}")
+            if len(writers) > 1 or reports:
+                for path in writers:
+                    try:
+                        path.touch(exist_ok=False)
+                    except FileExistsError as exc:
+                        raise ValueError(f"Multiple PRINT writers for {path}") from exc
+                    probes.callback(path.unlink)
+            for report in reports:
+                for path in measurement_files(run_dir, report).values():
+                    if any(path.samefile(writer) for writer in writers):
+                        raise ValueError(f"PRINT writer conflicts with automatic measurement: {path}")
+                    raise FileExistsError(f"Measurement file already exists: {path}")
+            handle.write(content)
+        rollback.pop_all()
 
 
 @dataclass(frozen=True)
@@ -67,6 +148,13 @@ class XyceProjectResult:
 
     def measurements(self, output_name: str = "measurements") -> Mapping[str, MeasurementResult]:
         """Parse a declared text output as Xyce measurements."""
+        if output_name == "measurements" and output_name not in self.outputs:
+            choices = [name for name, artifact in self.outputs.items()
+                       if isinstance(artifact.spec, _AutoMeasurement)]
+            if len(choices) > 1:
+                raise ValueError(f"Multiple measurement reports. Choose an output: {', '.join(choices)}")
+            if choices:
+                output_name = choices[0]
         artifact = self.output(output_name)
         if artifact.text is None:
             raise TypeError(f"Output {output_name!r} is not a text output artifact.")
@@ -80,16 +168,27 @@ class XyceProject:
     name: str
     netlist_content: str
     output_specs: tuple[OutputSpec, ...] = ()
+    # Selecting reports to read never narrows the files Xyce may write.
+    _measurement_families: tuple[str, ...] = field(default=(), kw_only=True, repr=False)
 
     def __post_init__(self) -> None:
         name = _validate_non_empty_string(self.name, "name")
         content = _validate_non_empty_string(self.netlist_content, "netlist_content")
-        if not _netlist_has_end(content):
+        if not has_top_level_end(content):
             raise ValueError("netlist_content must contain a top-level '.END' line.")
         specs = normalize_output_specs(self.output_specs)
         object.__setattr__(self, "name", name)
         object.__setattr__(self, "netlist_content", content)
         object.__setattr__(self, "output_specs", specs)
+
+    def _with_parameters(self, name: str, title: str, body: str,
+                         parameters: tuple[ParameterDirective, ...]) -> XyceProject:
+        # Inserting single-line parameters cannot change the validated END or outputs.
+        declarations = "".join(item.to_spice() + "\n" for item in parameters)
+        point = copy(self)
+        object.__setattr__(point, "name", name)
+        object.__setattr__(point, "netlist_content", title + declarations + body)
+        return point
 
     @classmethod
     def from_file(
@@ -127,43 +226,11 @@ class XyceProject:
             run_name = validate_relative_output_path(run_name, "run_name")
         if not isinstance(keep_run_dir, bool):
             raise TypeError("keep_run_dir must be a boolean.")
+        validate_timeout(timeout)
         executable = _resolve_xyce_executable(xyce_path)
-        managed = {Path("circuit.cir")}
-        for spec in self.output_specs:
-            output = Path(spec.path)
-            if output == Path("circuit.cir"):
-                raise ValueError("Output paths must not overwrite the input circuit.cir netlist.")
-            managed.add(output)
-            if spec.kind == "csv":
-                managed.add(output.with_suffix(".prn"))
-        for path in managed:
-            if any(parent in managed for parent in path.parents if parent != Path(".")):
-                raise ValueError("Managed run files cannot be parent directories of other files.")
-
-        if target_dir is not None:
-            run_dir = Path(target_dir).resolve()
-            owns_run_dir = False
-        else:
-            base = Path(base_out_dir).resolve()
-            if run_name is None:
-                base.mkdir(parents=True, exist_ok=True)
-                run_dir = Path(tempfile.mkdtemp(prefix="run-", dir=base))
-                owns_run_dir = True
-            else:
-                run_dir = base / run_name
-                owns_run_dir = not run_dir.exists()
-        run_dir.mkdir(parents=True, exist_ok=True)
-        managed_paths = {run_dir / path for path in managed}
-        for path in managed_paths:
-            if not path.resolve().is_relative_to(run_dir):
-                raise ValueError(f"Run target escapes run directory: {path}")
-            if path.exists() or path.is_symlink():
-                raise FileExistsError(f"Run target already exists: {path}. Choose a new run directory.")
-        for path in managed_paths:
-            path.parent.mkdir(parents=True, exist_ok=True)
+        run_dir, owns_run_dir = _run_directory(base_out_dir, run_name, target_dir)
         netlist_path = run_dir / "circuit.cir"
-        with netlist_path.open("x", encoding="utf-8") as netlist_file:
-            netlist_file.write(self.netlist_content)
+        _write_input(netlist_path, self.netlist_content, self.output_specs, self._measurement_families)
         try:
             execution = run_xyce(
                 [netlist_path.name], xyce_path=executable, cwd=run_dir, timeout=timeout,
@@ -192,6 +259,7 @@ class XyceProject:
             if owns_run_dir:
                 shutil.rmtree(run_dir)
             else:
-                for path in managed_paths:
+                netlist_path.unlink(missing_ok=True)
+                for path in {artifact.path for artifact in outputs.values() if artifact.exists}:
                     path.unlink(missing_ok=True)
         return result

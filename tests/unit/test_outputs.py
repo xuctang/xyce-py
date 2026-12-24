@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import math
+
 import pandas as pd
+from xyce_py import CircuitGraph, Resistor
 import pytest
 from pandas.testing import assert_frame_equal
 
@@ -74,7 +77,8 @@ def test_normalize_output_specs_rejects_non_specs_and_duplicate_names():
 
 
 @pytest.mark.parametrize("data", ["", "A,B\n", "A,B\n1,2,3\n", "A,B\n1,2\n3\n",
-                                  "A,B\n1,\n", "V(a,b\n1\n"])
+                                  "A,B\n1,\n", "V(a,b\n1\n", '"V(a)\0x",B\n1,2\n',
+                                  'A,""\n1,2\n'])
 def test_incomplete_csv_never_becomes_a_waveform(tmp_path, data):
     path = tmp_path / "output.csv"
     path.write_text(data)
@@ -138,3 +142,55 @@ def test_load_output_artifact_propagates_csv_parser_errors(tmp_path):
 
     with pytest.raises(pd.errors.ParserError):
         load_output_artifact(tmp_path, OutputSpec.csv("waveforms", "malformed.csv"))
+
+
+@pytest.mark.parametrize("data", ["1.0e-", "NA", "NULL", "True", "1\0bad", '"3\0bad"', "1k"])
+def test_invalid_numeric_waveform_cells_fail_loading(tmp_path, data):
+    path = tmp_path / "output.csv"
+    path.write_text(f"TIME,V(N_1)\n0,2\n1,{data}\n")
+    with pytest.raises(ValueError):
+        load_output_artifact(tmp_path, OutputSpec.csv("waves", path.name))
+
+
+def test_numeric_waveforms_retain_native_nonfinite_markers_and_precision(tmp_path):
+    path = tmp_path / "wave.csv"
+    path.write_text("TIME,A,B,C,D\n1.2000000476837158,nan,-nan,inf,-inf\n")
+    row = read_csv_output(path).iloc[0]
+    assert row["TIME"] == 1.2000000476837158
+    assert math.isnan(row["A"]) and math.isnan(row["B"])
+    assert row["C"] == math.inf and row["D"] == -math.inf
+
+
+def test_aliases_of_the_same_file_preserve_declared_paths_and_share_data(tmp_path):
+    wave = tmp_path / "out.csv"
+    wave.write_text("A\n1\n")
+    (tmp_path / "alias.csv").hardlink_to(wave)
+    outputs = collect_output_artifacts(tmp_path, [
+        OutputSpec.csv("a", wave.name), OutputSpec.csv("b", "alias.csv"),
+    ])
+    assert outputs["a"].frame is outputs["b"].frame
+    assert outputs["b"].path == tmp_path / "alias.csv"
+
+
+@pytest.mark.parametrize("analysis, suffix", [("TRAN", "mt"), ("AC", "ma"), ("DC", "ms")])
+def test_automatic_measurements_discover_only_the_declared_numbered_family(tmp_path, analysis, suffix):
+    graph = CircuitGraph()
+    graph.add_node("0", is_ground=True)
+    graph.add_branch("out", "0", [Resistor("load", 100)])
+    graph.add_measurement(analysis, "peak", lambda n: f"MAX V({n['out']})")
+    project = graph.compile_project("test", [f".{analysis}"])
+    prefix = f"circuit.cir.{suffix}"
+    (tmp_path / (prefix + "2")).write_text("peak = 2")
+    assert list(collect_output_artifacts(tmp_path, project.output_specs)) == ["measurements[2]"]
+    for name in (prefix + "10", prefix + "0.bak", "circuit.cir_count.mt0"):
+        (tmp_path / name).write_text("peak = " + name[-1])
+    reports = collect_output_artifacts(tmp_path, project.output_specs)
+    assert list(reports) == ["measurements[2]", "measurements[10]"]
+    assert reports["measurements[2]"].text == "peak = 2"
+    assert reports["measurements[10]"].spec.path == prefix + "10"
+    selected = collect_output_artifacts(tmp_path, [OutputSpec.text("only", prefix + "2")])
+    assert list(selected) == ["only"]
+    with pytest.raises(ValueError, match="Duplicate output spec name"):
+        collect_output_artifacts(tmp_path, [
+            *project.output_specs, OutputSpec.text("measurements[2]", prefix + "10"),
+        ])

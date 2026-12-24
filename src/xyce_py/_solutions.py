@@ -6,6 +6,8 @@ from typing import Any
 
 import pandas as pd
 
+from .outputs import native_waveform_columns
+
 _VOLTAGE = re.compile(
     r"^\s*(?:(RE|IM)\s*\(\s*)?(V|VR|VI|VM|VP|VDB)\s*\(\s*([^()]*)\s*\)\s*(?(1)\))\s*$",
     re.IGNORECASE,
@@ -70,7 +72,7 @@ def node_voltage_updates_from_waveforms(
     row = validate_solution_row(row, waveforms)
     mapping = {node.upper(): user for node, user in spice_to_user_node.items()}
     components: dict[Hashable, dict[str, Any]] = {}
-    for column, value in waveforms.iloc[row].items():
+    for column, value in zip(native_waveform_columns(waveforms), waveforms.iloc[row], strict=True):
         reference = voltage_column_reference(column)
         if reference is None:
             continue

@@ -63,3 +63,17 @@ R2 2 0 1000
     assert repeated.returncode == 1
     assert "Run target already exists" in repeated.stderr
     assert "Traceback" not in repeated.stderr
+
+
+def test_cli_identifies_saved_failure_directory(tmp_path, xyce_path_or_skip):
+    deck = tmp_path / "invalid.cir"
+    deck.write_text("* unknown symbol\nV1 a 0 {undefined_voltage}\nR1 a 0 1k\n.OP\n.END\n")
+    completed = subprocess.run(
+        [sys.executable, "-m", "xyce_py", "run", str(deck), "--xyce-path",
+         xyce_path_or_skip, "--base-out-dir", str(tmp_path)],
+        capture_output=True, text=True,
+    )
+    assert completed.returncode != 0
+    saved, = tmp_path.glob("run-*/circuit.cir")
+    assert str(saved.parent) in completed.stderr
+    assert saved.read_text() == deck.read_text()

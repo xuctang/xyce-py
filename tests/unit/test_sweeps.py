@@ -47,10 +47,10 @@ def test_ordered_results_preserve_failures_and_original_parameters(monkeypatch, 
         xyce_path="solver", base_out_dir=tmp_path, run_name="batch",
         keep_run_dirs=False, timeout=2.5, max_workers=workers)
     assert [outcome.index for outcome in result.runs] == [0, 1, 2]
-    assert result.run(1).error is error
+    assert result.run(1).error.returncode == 1
     with pytest.raises(XyceRunError) as caught:
         result.run(1).result
-    assert caught.value is error
+    assert caught.value is not error and str(caught.value) == str(error)
     assert result.run(2).result.name == "batch_0002"
     with pytest.raises(TypeError):
         result.run(0).parameters["R"] = "changed"
@@ -122,7 +122,7 @@ def test_invalid_point_fails_before_solver(monkeypatch, point):
         XyceParameterSweep(XyceProject("divider", NETLIST), [point]).run()
 
 
-@pytest.mark.parametrize("kwargs", [dict(max_workers=0), dict(max_workers=True),
+@pytest.mark.parametrize("kwargs", [dict(timeout=float("inf")), dict(max_workers=0), dict(max_workers=True),
                                     dict(keep_run_dirs="yes"), dict(run_name=" ")])
 def test_invalid_run_controls_fail_before_consuming_points(kwargs):
     def points():
@@ -175,3 +175,90 @@ def test_parallel_sampling_stays_on_caller_thread_and_owns_each_mapping(monkeypa
 def test_product_rejects_a_bare_string_axis():
     with pytest.raises(TypeError, match="non-string"):
         XyceParameterSweep.from_product(XyceProject("divider", NETLIST), {"R": "10"})
+
+
+@pytest.mark.parametrize("workers", [1, 2])
+def test_sweep_binds_one_project_per_iteration(monkeypatch, workers):
+    monkeypatch.setattr(XyceProject, "run", lambda self, **kwargs: self)
+    first = XyceProject("first", NETLIST)
+    replacement = XyceProject("next", NETLIST.replace("V1", ".PARAM A=1,R=2\nV1"))
+
+    def points():
+        yield {"R": 1}
+        sweep.project = replacement
+        yield {"R": 2}
+
+    sweep = XyceParameterSweep(first, points())
+    result = sweep.run(max_workers=workers)
+    assert result.name == "first"
+    assert [point.result.name for point in result.runs] == ["first_0000", "first_0001"]
+    assert all("A=1" not in point.result.netlist_content for point in result.runs)
+    sweep.points = [{"R": 3}]
+    with pytest.raises(ValueError, match="already defined"):
+        sweep.run(max_workers=workers)
+
+
+@pytest.mark.parametrize("workers", [1, 2])
+def test_failed_points_detach_frames_and_preserve_evidence(tmp_path, workers):
+    import gc
+    import sys
+    import weakref
+    from xyce_py import OutputSpec
+
+    class Local:
+        pass
+
+    def run():
+        local = Local()
+        deck = '# title\n"""\n.END\n"""\nprint("solver log")\n'
+        project = XyceProject("native", deck, (OutputSpec.csv("missing", "missing.csv"),))
+        results = XyceParameterSweep(project, [{}, {}]).run(
+            xyce_path=sys.executable, base_out_dir=tmp_path, max_workers=workers)
+        return results, weakref.ref(local)
+
+    results, ref = run()
+    errors = []
+    for point in results.runs:
+        for _ in range(2):
+            with pytest.raises(XyceRunError) as caught:
+                point.result
+            errors.append(caught.value)
+            assert isinstance(caught.value.__cause__, FileNotFoundError)
+            assert caught.value.returncode == 0
+            assert "solver log" in caught.value.stdout
+            assert caught.value.netlist_path.is_file()
+            assert caught.value.elapsed_sec >= 0 and caught.value.command
+        assert errors[-1] is not errors[-2]
+        assert point.error.__traceback__ is None
+        assert point.error.cause.__traceback__ is None
+    gc.collect()
+    assert ref() is None
+    restored = pickle.loads(pickle.dumps(results))
+    assert restored.run(0).error.run_dir != restored.run(1).error.run_dir
+    assert isinstance(restored.run(1).error.cause, FileNotFoundError)
+
+
+def test_interrupt_stops_active_parallel_solvers_and_descendants(tmp_path):
+    import sys
+
+    child = ('import pathlib,time; pathlib.Path("started").touch(); '
+             'time.sleep(1); pathlib.Path("finished").touch()')
+    deck = ('# title\n"""\n.END\n"""\nimport subprocess,sys,time\n'
+            f'subprocess.Popen([sys.executable, "-c", {child!r}])\n'
+            'time.sleep(1)\nopen("finished", "w").close()\n')
+
+    def points():
+        yield {}
+        yield {}
+        deadline = time.monotonic() + 5
+        while len(list(tmp_path.glob("*/started"))) < 2 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert len(list(tmp_path.glob("*/started"))) == 2
+        raise KeyboardInterrupt
+
+    sweep = XyceParameterSweep(XyceProject("interrupt", deck), points())
+    with pytest.raises(KeyboardInterrupt):
+        sweep.run(xyce_path=sys.executable, base_out_dir=tmp_path,
+                  max_workers=3, keep_run_dirs=False)
+    assert len(list(tmp_path.glob("*/circuit.cir"))) == 2
+    assert not list(tmp_path.glob("*/finished"))

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pickle
+import threading
 
 import numpy as np
 import pytest
@@ -34,8 +35,9 @@ def test_internal_device_terminal_is_rejected_atomically():
     graph = circuit()
     graph.add_device(BJT('first', 'QMOD'), ['out', 'gnd', 'gnd'])
     before = graph.compile_body().lines
+    internal, = [node for node, data in graph.G.nodes(data=True) if data.get("is_device")]
     with pytest.raises(ValueError):
-        graph.add_device(BJT('second', 'QMOD'), ['new', '_DEV_first', 'gnd'])
+        graph.add_device(BJT('second', 'QMOD'), ['new', internal, 'gnd'])
     assert 'new' not in graph.G
     assert graph.compile_body().lines == before
 
@@ -105,3 +107,29 @@ def test_native_block_keeps_indentation():
     block = "  .PARAM R=8\n  .PARAM C=9"
     graph.add_directive(block)
     assert graph.compile_body().lines[1] == block
+
+
+def test_behavioral_callback_is_resolved_once_before_copying_graphs():
+    class Equation:
+        def __init__(self):
+            self.lock = threading.Lock()
+            self.calls = 0
+
+        def __call__(self, nodes):
+            with self.lock:
+                self.calls += 1
+                return f"{self.calls}*V({nodes['out']})"
+
+    graph = circuit()
+    equation = Equation()
+    source = BehavioralSource("b", equation, "V")
+    graph.add_branch("copy", "gnd", [source, Resistor("r", 1)])
+    body = pickle.loads(pickle.dumps(graph.compile_body()))
+    assert equation.calls == 1
+    assert source.equation is equation
+    assert "2*V(N_1)" in graph.compile_project("op", [".OP"]).netlist_content
+    assert equation.calls == 2
+    for snapshot in (body.original_graph, body.expanded_graph):
+        element = next(iter(snapshot.out_edges("copy", data=True)))[2]["elements"][0]
+        assert element.equation == "1*V(N_1)"
+    assert "1*V(N_1)" in body.to_project("op", [".OP"]).netlist_content

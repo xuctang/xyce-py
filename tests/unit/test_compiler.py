@@ -5,7 +5,7 @@ import pickle
 import pytest
 
 from xyce_py import (
-    BJT, Capacitor, CircuitGraph, NetlistBody, OutputSpec, PrintDirective,
+    BJT, Capacitor, CircuitGraph, MeasureDirective, NetlistBody, OptionsDirective, OutputSpec, PrintDirective,
     RawNTerminalDevice, RawTwoTerminalElement, Resistor, VoltageSource,
 )
 
@@ -71,7 +71,7 @@ def test_elements_devices_and_raw_templates_share_the_mapping():
     assert "V_src N_1 0 DC 5" in body.lines
     assert "Q_q N_2 N_1 0 QMOD" in body.lines
     assert "X_x N_1 N_2 AMP" in body.lines
-    assert "_DEV_q" not in body.user_to_spice_node
+    assert set(body.user_to_spice_node) == {"vin", "out", "gnd"}
     assert len([1 for _, _, data in body.expanded_graph.edges(data=True) if data.get("is_device_link")]) == 5
 
 
@@ -102,7 +102,9 @@ def test_body_project_collects_print_and_preserves_directive_order():
     assert project.netlist_content.index(".TRAN") < project.netlist_content.index(".PRINT") < project.netlist_content.index(".OPTIONS TIMEINT")
     assert project.netlist_content.endswith(".END\n")
     assert project.netlist_content.count("\n.END\n") == 1
-    assert OutputSpec.csv("waveforms", "wave.csv") in project.output_specs
+    assert [(spec.name, spec.path, spec.kind) for spec in project.output_specs] == [
+        ("log", "diagnostics.txt", "text"), ("waveforms", "wave.csv", "csv"),
+    ]
     assert "PRECISION=17" in project.netlist_content
     assert pickle.loads(pickle.dumps(body)).lines == body.lines
 
@@ -133,14 +135,98 @@ def test_unknown_rendered_key_fails_during_compilation():
         graph.compile_body()
 
 
-def test_stepped_graph_measurements_require_explicit_outputs():
+def test_stepped_graph_measurements_allow_auto_collection_or_explicit_subset():
     graph = series(1)
     graph.add_measurement("TRAN", "peak", lambda n: f"MAX V({n['out']})")
     body = graph.compile_body()
-    with pytest.raises(ValueError, match="STEP"):
-        body.to_project("step", [".STEP PARAM x LIST 1 2", ".TRAN 1u 1m"])
-    project = body.to_project("step", [".STEP PARAM x LIST 1 2", ".TRAN 1u 1m"], [
-        OutputSpec.text("first_step", "circuit.cir.mt0"),
-        OutputSpec.text("second_step", "circuit.cir.mt1"),
+    directives = [".STEP PARAM x LIST 1 2", ".TRAN 1u 1m"]
+    project = body.to_project("step", directives)
+    assert [spec.name for spec in project.output_specs] == ["measurements"]
+    second = OutputSpec.text("second_step", "./circuit.cir.mt1")
+    assert body.to_project("step", directives, [second]).output_specs == (second,)
+
+
+def test_managed_declarations_follow_call_order_with_explicit_analysis():
+    graph = CircuitGraph(solver_params={"device": {"gmin": "1e-12"}})
+    graph.add_node("gnd", is_ground=True)
+    graph.add_measurement("TRAN", "peak", lambda n: pytest.fail("unselected renderer"))
+    graph.add_measurement("DC", "peak", lambda n: "MAX V(1)")
+    graph.add_directive("* separator")
+    graph.add_directive(MeasureDirective("dc", "low", "MIN V(1)"))
+    graph.add_parameter("gain", 2)
+    assert len(graph.spice_directives) == 5
+    with pytest.raises(ValueError, match="analysis_type"):
+        graph.compile_body()
+    with pytest.raises(ValueError, match="analysis_type"):
+        graph.compile_project("run", [".OP"])
+    body = graph.compile_body(analysis_type="OP")
+    assert body.lines[1:] == (
+        ".OPTIONS DEVICE GMIN=1e-12", ".MEASURE DC peak MAX V(1)", "* separator",
+        ".MEASURE DC low MIN V(1)", ".PARAM gain=2",
+    )
+    direct = graph.compile_project("run", [".OP"], analysis_type="dc")
+    assert direct == body.to_project("run", [".OP"])
+    assert [spec.path for spec in direct.output_specs] == ["circuit.cir.ms0"]
+
+
+@pytest.mark.parametrize("graph_first", [True, False])
+def test_measurement_names_are_unique_across_managed_declarations_and_tail(graph_first):
+    graph = series(1)
+    native = MeasureDirective("TRAN", "peak", "MAX V(1)")
+
+    def mapped():
+        graph.add_measurement("tran", "PEAK", lambda n: "MAX V(2)")
+
+    def literal():
+        graph.add_directive(native)
+
+    first, second = (mapped, literal) if graph_first else (literal, mapped)
+    first()
+    with pytest.raises(ValueError, match="Duplicate"):
+        second()
+    body = graph.compile_body()
+    if not graph_first:
+        assert not body.to_project("run", [".TRAN 1u 1m"]).output_specs
+    with pytest.raises(ValueError, match="Duplicate"):
+        body.to_project("run", [".TRAN 1u 1m", lambda n: native])
+
+
+def test_solver_options_cannot_be_silently_redefined():
+    graph = CircuitGraph(solver_params={"DEVICE": {"GMIN": 1e-12}})
+    graph.add_node("gnd", is_ground=True)
+    body = graph.compile_body()
+    conflict = OptionsDirective("device", {"gmin": 0.001})
+    with pytest.raises(ValueError, match="GMIN"):
+        body.to_project("run", [".OP", conflict])
+    graph.add_directive(lambda n: conflict)
+    with pytest.raises(ValueError, match="GMIN"):
+        graph.compile_body()
+
+
+def test_print_writer_conflicts_are_distinct_from_read_aliases():
+    graph = series(1)
+    graph.add_directive(PrintDirective("DC", ["V(N_1)"], file="./output.csv"))
+    body = graph.compile_body()
+    with pytest.raises(ValueError, match="output.csv"):
+        body.to_project("run", [".OP", PrintDirective("DC", ["I(V1)"], name="current")])
+    project = body.to_project("run", [".OP"], [
+        OutputSpec.csv("alias", "output.csv"), OutputSpec.csv("waveforms", "output.csv"),
     ])
-    assert [spec.name for spec in project.output_specs] == ["first_step", "second_step"]
+    assert [spec.name for spec in project.output_specs] == ["alias", "waveforms"]
+
+
+@pytest.mark.parametrize("extra", [".END; hidden tail", ".PARAM duplicate=1"])
+def test_multiline_native_templates_share_project_directive_checks(extra):
+    graph = series(1)
+    template = "R_$name $node_pos $node_neg 10\n" + extra
+    graph.add_branch("out", "gnd", [RawTwoTerminalElement("raw", template)])
+    with pytest.raises(ValueError, match=r"END|Duplicate"):
+        graph.compile_project("run", [".PARAM DUPLICATE=2", ".OP"])
+
+
+def test_raw_parameter_conflicts_checked_at_composition():
+    graph = series(1)
+    graph.add_directive(".PARAM A=1,B=2")
+    graph.add_parameter("b", 3)
+    with pytest.raises(ValueError, match="Duplicate"):
+        graph.compile_body()

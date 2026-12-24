@@ -2,7 +2,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 import pytest
 from xyce_py import MeasureDirective, OptionsDirective, ParameterDirective, PrintDirective
-from xyce_py import CircuitGraph
+from xyce_py import CircuitGraph, XyceProject, XyceParameterSweep
 from xyce_py import Resistor, VoltageSource
 pytestmark = pytest.mark.unit
 
@@ -71,10 +71,6 @@ def test_print_directive_rejects_invalid_output_file_paths(bad_file):
     with pytest.raises(ValueError):
         PrintDirective('DC', ['V(1)'], file=bad_file)
 
-def test_print_directive_accepts_only_csv_output_format():
-    with pytest.raises(ValueError, match="output_format must be exactly 'CSV'"):
-        PrintDirective('DC', ['V(1)'], output_format='RAW')
-
 def test_measure_directive_preserves_expression_text():
     directive = MeasureDirective('tran', 'rise_time', 'TRIG V(out) VAL=0.1 RISE=1 TARG V(out) VAL=0.9 RISE=1')
     assert directive.to_spice() == '.MEASURE TRAN rise_time TRIG V(out) VAL=0.1 RISE=1 TARG V(out) VAL=0.9 RISE=1'
@@ -98,3 +94,69 @@ def test_circuit_graph_add_parameter_uses_parameter_directive_contract():
     circuit = CircuitGraph(xyce_path='Xyce')
     with pytest.raises(ValueError, match='name must be a SPICE identifier'):
         circuit.add_parameter('bad-name', '1k')
+
+
+@pytest.mark.parametrize("assignment", [
+    "A=1,B=2", "A=1, B=2", "A=1\n+ B=2", "A={IF(1,2,3)},B=2",
+    "A='1;2',B=2", "A=1,\n+ B=2 ; note",
+])
+def test_sweep_checks_top_level_assignments_before_launch(assignment):
+    project = XyceProject("scan", f"* t\n.PARAM {assignment}\n.END")
+    with pytest.raises(ValueError, match="top-level"):
+        next(XyceParameterSweep(project, [{"b": 8}]).iter_runs(xyce_path="missing-solver"))
+
+
+def test_project_end_is_a_statement_in_top_level_scope():
+    XyceProject("ok", "* title\n.OP\n.end; trailing comment")
+    for content in [".END\n.OP", "title\n   .END", "title\n.SUBCKT local a b\n.END\n.ENDS"]:
+        with pytest.raises(ValueError, match="END"):
+            XyceProject("bad", content)
+
+
+def test_fragment_cannot_terminate_composition_early():
+    graph = CircuitGraph()
+    graph.add_node("g", True)
+    graph.add_branch("v", "g", [VoltageSource("s", 1)])
+    with pytest.raises(ValueError, match="END"):
+        graph.compile_project("bad", [".OP", ".END; hidden", ".INVALID"])
+
+
+def test_settings_do_not_silently_override_managed_option():
+    graph = CircuitGraph(solver_params={"DEVICE": {"GMIN": 1e-12}})
+    graph.add_node("g", True)
+    graph.add_branch("v", "g", [VoltageSource("s", 1)])
+    with pytest.raises(ValueError, match="(?i)gmin"):
+        graph.compile_project("bad", [".OP", ".OPTIONS device\n+ gmin=1e-3"])
+
+
+def test_sweep_parameter_cannot_introduce_a_second_statement():
+    with pytest.raises(ValueError):
+        ParameterDirective("B", "2\n.END")
+
+
+def test_composed_parameter_subclass_cannot_end_the_deck():
+    class InvalidParameter(ParameterDirective):
+        def to_spice(self):
+            return ".PARAM x=1\n.END; short circuit"
+
+    graph = CircuitGraph()
+    graph.add_node("g", True)
+    graph.add_directive(InvalidParameter("x", 1))
+    with pytest.raises(ValueError, match="END"):
+        graph.compile_project("bad", [".OP"])
+
+
+def test_continuation_after_element_cannot_extend_a_parameter():
+    graph = CircuitGraph()
+    graph.add_node("g", True)
+    graph.add_branch("v", "g", [Resistor("load", 1000)])
+    graph.add_parameter("TEMP", 1)
+    project = graph.compile_project("r", ["+ TEMP=25", ".OP"])
+    assert "R_load N_1 0 1000\n+ TEMP=25" in project.netlist_content
+
+
+@pytest.mark.parametrize("value", ["1,B=3", "1 b = 3", "{IF(X==1,2,3)},b=4"])
+def test_managed_parameter_cannot_add_another_binding(value):
+    with pytest.raises(ValueError, match="assignment"):
+        ParameterDirective("a", value)
+    assert ParameterDirective("a", "{IF(X==1,2,3)}").value == "{IF(X==1,2,3)}"

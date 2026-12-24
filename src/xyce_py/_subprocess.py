@@ -1,10 +1,42 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+from concurrent.futures import CancelledError
+from contextvars import ContextVar
 import os
 import signal
 import subprocess
 import sys
+from threading import Lock
 from typing import Any
+
+
+class SweepProcesses:
+    """Only interrupt processes belonging to the current sweep iteration."""
+
+    def __init__(self) -> None:
+        self._lock = Lock()
+        self._active: set[Callable[[], None]] = set()
+        self._interrupted = False
+
+    def register(self, stop: Callable[[], None]) -> None:
+        with self._lock:
+            if self._interrupted:
+                raise CancelledError
+            self._active.add(stop)
+
+    def discard(self, stop: Callable[[], None]) -> None:
+        with self._lock:
+            self._active.discard(stop)
+
+    def interrupt(self) -> None:
+        with self._lock:
+            self._interrupted = True
+            for stop in self._active:
+                stop()
+
+
+active_sweep: ContextVar[SweepProcesses | None] = ContextVar("active_sweep", default=None)
 
 
 def normalize_timeout_output(value: str | bytes | None) -> str:

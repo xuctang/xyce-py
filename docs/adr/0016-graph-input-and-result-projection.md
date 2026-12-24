@@ -22,13 +22,13 @@ AC, DC, sweep, or current outputs.
 `SolveResult.solved_graph(row=0)` returns a copy of the input circuit topology
 with selected solved node voltages written as `solved_voltage` node attributes.
 It does not mutate the original `CircuitGraph` or `SolveResult.original_graph`.
-The method requires an explicit valid row index and rejects existing
+The method defaults to the first row and rejects existing
 `solved_voltage` attributes rather than overwriting user data.
 
 Branch and device current annotation is intentionally not added here. The
 compiler does not yet expose a one-to-one mapping from Xyce current output
 columns to original graph edges/devices for every typed, raw-template, and
-configurable feature path. Until that mapping exists, current data remains in
+native device path. Until that mapping exists, current data remains in
 the waveform `DataFrame`.
 
 Native AC `Re(V(node))` and `Im(V(node))` columns use the same node translation

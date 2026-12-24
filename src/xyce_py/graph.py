@@ -9,8 +9,14 @@ import networkx as nx
 
 from ._validation import FrozenMapping, owned_items
 from ._validation import validate_non_empty_string as _validate_non_empty_string
-from .compiler import NetlistBody, _NetlistCompiler, _render_directive, _validate_top_level_parameters
-from .directives import DirectiveValue, MeasureDirective, OptionsDirective, ParameterDirective, PrintDirective
+from .compiler import (
+    NetlistBody, _GraphMeasurement, _InternalNode, _MEASUREMENT_SUFFIXES, _NetlistCompiler,
+    _directive_text, _measurement_analysis, _register_measurement,
+)
+from .directives import (
+    DirectiveValue, MeasureDirective, OptionsDirective, ParameterDirective,
+    PrintDirective, _validate_spice_identifier,
+)
 from .models import CircuitElement, NTerminalDevice, NodeRenderer, SolveResult
 from .netlists import XyceProject
 from .outputs import OutputSpec
@@ -20,23 +26,23 @@ PrintVariables = Iterable[str] | Callable[[Mapping[Hashable, str]], Iterable[str
 
 
 class CircuitTopologyError(RuntimeError):
-    """The graph lacks a unique ground reference or contains a floating component."""
+    """The graph lacks a unique ground or fails an explicit connectivity check."""
 
 
 def _normalize_solver_params(
     solver_params: Mapping[str, Mapping[str, object]] | None,
-) -> FrozenMapping[str, Mapping[str, str]]:
+) -> tuple[OptionsDirective, ...]:
     if solver_params is None:
-        return FrozenMapping({})
+        return ()
     if not isinstance(solver_params, Mapping):
         raise TypeError("solver_params must be a mapping from option packages to option mappings.")
-    normalized: dict[str, Mapping[str, str]] = {}
+    normalized: dict[str, OptionsDirective] = {}
     for package, values in solver_params.items():
         directive = OptionsDirective(package, cast(Mapping, values))
         if directive.package in normalized:
             raise ValueError(f"Duplicate solver option package: {directive.package!r}.")
-        normalized[directive.package] = cast(Mapping[str, str], directive.values)
-    return FrozenMapping(normalized)
+        normalized[directive.package] = directive
+    return tuple(normalized.values())
 
 
 class CircuitGraph:
@@ -55,23 +61,23 @@ class CircuitGraph:
         self.G: nx.MultiDiGraph = nx.MultiDiGraph()
         self.xyce_path = xyce_path
         self.base_out_dir = Path(base_out_dir).resolve()
-        self._solver_params = _normalize_solver_params(solver_params)
+        self._options = _normalize_solver_params(solver_params)
         self._spice_directives: list[object] = []
-        self._measurements: list[tuple[str, str, NodeRenderer]] = []
+        self._measurement_names: set[tuple[str, str]] = set()
+        self._parameter_names: set[str] = set()
 
     @property
     def solver_params(self) -> Mapping[str, Mapping[str, str]]:
         """Return the immutable canonical solver options."""
-        return self._solver_params
+        return FrozenMapping({option.package: cast(Mapping[str, str], option.values)
+                              for option in self._options})
 
     def _validate_user_node(self, node_id: Hashable) -> None:
         if node_id is None or not isinstance(node_id, Hashable):
             raise TypeError("node_id must be hashable.")
         hash(node_id)
-        if isinstance(node_id, str) and node_id.startswith(("_DEV_", "_INT_")):
-            raise ValueError("node_id cannot start with reserved prefixes '_DEV_' or '_INT_'.")
-        if node_id in self.G and self.G.nodes[node_id].get("is_device") is True:
-            raise ValueError("Internal device nodes cannot be used as user nodes.")
+        if isinstance(node_id, _InternalNode):
+            raise ValueError("Internal device and hidden nodes cannot be used as user nodes.")
 
     def add_node(self, node_id: Hashable, is_ground: bool = False) -> None:
         """Add a user node, optionally assigning the unique ground reference."""
@@ -105,9 +111,10 @@ class CircuitGraph:
         items = owned_items(nodes, "nodes")
         if len(items) != device.expected_terminals:
             raise ValueError(f"nodes must contain exactly {device.expected_terminals} node identifiers.")
-        device_node_id = f"_DEV_{device.name}"
+        instance = device._instance_name
+        device_node_id = _InternalNode("device", instance.upper() if instance else len(self.G))
         if device_node_id in self.G:
-            raise ValueError(f"Device node '{device_node_id}' already exists in the graph.")
+            raise ValueError(f"Device instance '{instance}' already exists in the graph.")
         for node in items:
             self._validate_user_node(node)
         device_copy = deepcopy(device)
@@ -124,17 +131,16 @@ class CircuitGraph:
 
     def add_directive(self, directive: object) -> None:
         """Append native text, a to_spice object, or a node-mapping renderer."""
-        owned: object
-        if callable(directive) or isinstance(directive, PrintDirective):
-            owned = directive
-        else:
-            rendered = _render_directive(directive, FrozenMapping({}), [])
-            owned = rendered
-            existing = [
-                item for item in self._spice_directives if isinstance(item, str)
-            ]
-            _validate_top_level_parameters((*existing, rendered))
-        self._spice_directives.append(owned)
+        if isinstance(directive, ParameterDirective):
+            name = directive.name.upper()
+            if name in self._parameter_names:
+                raise ValueError(f"Duplicate top-level parameter name: {directive.name!r}.")
+            self._parameter_names.add(name)
+        elif isinstance(directive, (MeasureDirective, _GraphMeasurement)):
+            _register_measurement(self._measurement_names, directive)
+        elif not callable(directive) and not isinstance(directive, (PrintDirective, OptionsDirective)):
+            directive = _directive_text(directive)
+        self._spice_directives.append(directive)
 
     def add_parameter(self, name: str, value: object) -> None:
         """Append a parameter, rejecting duplicate top-level names."""
@@ -150,42 +156,30 @@ class CircuitGraph:
                 "expression must be a node-mapping renderer; "
                 "use add_directive(MeasureDirective(...)) for native measurement strings."
             )
-        directive = MeasureDirective(analysis_type, name, "placeholder")
-        if directive.analysis_type not in {"TRAN", "AC", "DC"}:
-            raise ValueError("Graph measurements support TRAN, AC, or DC; use a native directive otherwise.")
-        self._measurements.append((directive.analysis_type, directive.name, expression))
+        self.add_directive(_GraphMeasurement(
+            _measurement_analysis(analysis_type), _validate_spice_identifier(name, "name"), expression,
+        ))
 
-    def compile_body(self) -> NetlistBody:
-        """Compile the topology and render graph references using one node mapping."""
-        return self._compiler().compile_body()
+    def compile_body(self, *, analysis_type: str | None = None) -> NetlistBody:
+        """Compile one graph snapshot. Select analysis_type for mixed measurements."""
+        return self._compiler(analysis_type).compile_body()
 
-    def _compiler(self) -> _NetlistCompiler:
-        self._validate_topology()
-        options = [
-            OptionsDirective(package, values)
-            for package, values in self._solver_params.items()
-        ]
-        measurements = [
-            self._measurement_renderer(analysis, name, expression)
-            for analysis, name, expression in self._measurements
-        ]
-        return _NetlistCompiler(
-            self.G,
-            [*options, *self._spice_directives, *measurements],
-            tuple(dict.fromkeys(analysis for analysis, _, _ in self._measurements)),
-        )
-
-    @staticmethod
-    def _measurement_renderer(analysis: str, name: str, expression: NodeRenderer) -> NodeRenderer:
-        def render(mapping: Mapping[Hashable, str]) -> str:
-            return MeasureDirective(analysis, name, expression(mapping)).to_spice()
-        return render
+    def _compiler(self, analysis_type: str | None) -> _NetlistCompiler:
+        self._validate_ground()
+        if analysis_type is None:
+            kinds = {kind for kind, _ in self._measurement_names if kind in _MEASUREMENT_SUFFIXES}
+            if len(kinds) > 1:
+                raise ValueError("Select one measurement analysis with analysis_type.")
+        else:
+            analysis_type = _measurement_analysis(analysis_type)
+        return _NetlistCompiler(self.G, (*self._options, *self._spice_directives), analysis_type)
 
     def compile_project(
-        self, name: str, simulation_directives: Iterable[object], output_specs: Iterable[OutputSpec] = ()
+        self, name: str, simulation_directives: Iterable[object], output_specs: Iterable[OutputSpec] = (),
+        *, analysis_type: str | None = None,
     ) -> XyceProject:
-        """Compile once and compose a project with native simulation directives."""
-        return self._compiler().compile_project(name, simulation_directives, output_specs)
+        """Compile a project without snapshots. Select analysis_type for mixed measurements."""
+        return self._compiler(analysis_type).compile_project(name, simulation_directives, output_specs)
 
     def simulate(
         self,
@@ -195,13 +189,15 @@ class CircuitGraph:
         output_specs: Iterable[OutputSpec] = (),
         keep_run_dir: bool = False,
         timeout: float | None = None,
+        precision: int | None = None,
     ) -> SolveResult:
         """Run one OP, TRAN, AC, or DC analysis and return graph snapshots."""
         analysis_cmd = _validate_non_empty_string(analysis_cmd, "analysis_cmd").strip()
         analysis_type = analysis_cmd.split(maxsplit=1)[0].upper()
         if analysis_type not in {".OP", ".TRAN", ".AC", ".DC"}:
             raise ValueError("analysis_cmd must start with one of: .OP, .TRAN, .AC, .DC.")
-        body = self.compile_body()
+        print_type = "DC" if analysis_type == ".OP" else analysis_type[1:]
+        body = self._compiler(print_type).compile_body(standalone=False)
         variables: Iterable[str]
         if print_vars is None:
             variables = [f"V({node})" for node in body.user_to_spice_node.values() if node != "0"]
@@ -209,10 +205,9 @@ class CircuitGraph:
             variables = print_vars(body.user_to_spice_node)
         else:
             variables = print_vars
-        print_type = "DC" if analysis_type == ".OP" else analysis_type[1:]
         project = body.to_project(
             f"simulate_{analysis_type[1:].lower()}",
-            [analysis_cmd, PrintDirective(print_type, variables)],
+            [analysis_cmd, PrintDirective(print_type, variables, precision=precision)],
             output_specs,
         )
         result = project.run(
@@ -236,10 +231,11 @@ class CircuitGraph:
         keep_run_dir: bool = False,
         *,
         timeout: float | None = None,
+        precision: int | None = None,
     ) -> SolveResult:
         """Run an operating point analysis."""
         return self.simulate(".OP", print_vars=print_vars, output_specs=output_specs,
-                             keep_run_dir=keep_run_dir, timeout=timeout)
+                             keep_run_dir=keep_run_dir, timeout=timeout, precision=precision)
 
     def simulate_transient(
         self,
@@ -251,6 +247,7 @@ class CircuitGraph:
         keep_run_dir: bool = False,
         *,
         timeout: float | None = None,
+        precision: int | None = None,
     ) -> SolveResult:
         """Run a transient analysis with an optional output start time."""
         step = _validate_non_empty_string(step, "step")
@@ -258,7 +255,7 @@ class CircuitGraph:
         start = _validate_non_empty_string(start, "start")
         command = f".TRAN {step} {stop}" + (f" {start}" if start != "0" else "")
         return self.simulate(command, print_vars=print_vars, output_specs=output_specs,
-                             keep_run_dir=keep_run_dir, timeout=timeout)
+                             keep_run_dir=keep_run_dir, timeout=timeout, precision=precision)
 
     def simulate_ac(
         self,
@@ -271,6 +268,7 @@ class CircuitGraph:
         keep_run_dir: bool = False,
         *,
         timeout: float | None = None,
+        precision: int | None = None,
     ) -> SolveResult:
         """Run a native AC sweep."""
         values = [
@@ -279,7 +277,7 @@ class CircuitGraph:
                                 (start_freq, "start_freq"), (stop_freq, "stop_freq"))
         ]
         return self.simulate(".AC " + " ".join(values), print_vars=print_vars,
-                             output_specs=output_specs, keep_run_dir=keep_run_dir, timeout=timeout)
+                             output_specs=output_specs, keep_run_dir=keep_run_dir, timeout=timeout, precision=precision)
 
     def simulate_dc(
         self,
@@ -292,6 +290,7 @@ class CircuitGraph:
         keep_run_dir: bool = False,
         *,
         timeout: float | None = None,
+        precision: int | None = None,
     ) -> SolveResult:
         """Run a native DC source sweep."""
         values = [
@@ -300,14 +299,17 @@ class CircuitGraph:
                                 (stop, "stop"), (step, "step"))
         ]
         return self.simulate(".DC " + " ".join(values), print_vars=print_vars,
-                             output_specs=output_specs, keep_run_dir=keep_run_dir, timeout=timeout)
+                             output_specs=output_specs, keep_run_dir=keep_run_dir, timeout=timeout, precision=precision)
 
-    def _validate_topology(self) -> None:
+    def _validate_ground(self) -> None:
         grounds = [node for node, data in self.G.nodes(data=True) if data.get("is_ground") is True]
         if not grounds:
             raise CircuitTopologyError("Circuit has no ground reference.")
         if len(grounds) > 1:
             raise CircuitTopologyError("Circuit has multiple ground references.")
-        for nodes in nx.weakly_connected_components(self.G):
-            if grounds[0] not in nodes:
-                raise CircuitTopologyError("Floating subgraph detected with no path to ground.")
+
+    def validate_connectivity(self) -> None:
+        """Check weak connectivity to ground before any native additions or subcircuit expansion."""
+        self._validate_ground()
+        if not nx.is_weakly_connected(self.G):
+            raise CircuitTopologyError("Disconnected subgraph has no graph path to ground.")

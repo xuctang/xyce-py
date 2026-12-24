@@ -61,13 +61,18 @@ with TemporaryDirectory() as directory:
     g.add_branch("in", "gnd", [VoltageSource("s", 0, "PULSE(0 1 5u 1u 1u 10u 25u)")])
     g.add_branch("in", "out", [Resistor("r", 1000)])
     g.add_branch("out", "gnd", [Capacitor("c", "1n")])
+    g.add_directive(".OPTIONS MEASURE MEASDGT=16")
     g.add_measurement("TRAN", "peak", lambda n: f"MAX V({n['out']})")
-    result = g.simulate_transient("1u", "25u", print_vars=lambda n: [f"V({n['out']})"])
+    result = g.simulate_transient("1u", "25u", precision=17, print_vars=lambda n: [f"V({n['out']})"])
     print(result.translated_waveforms())
     print(result.measurements()["PEAK"].value)
 ```
 
+Use `precision` for waveform digits and `MEASDGT` for measurement digits. Omitting either keeps the corresponding Xyce default. Neither setting controls the integration step. Fast edges may round to the same printed time, and a native step can restart the time axis. Keep all samples in order.
+
 Use TIME for physical time. A row index selects a sample on Xyce's adaptive grid. Graph simulations load declared outputs before cleaning successful temporary runs. Pass `keep_run_dir=True` to retain the files. Projects and sweeps retain successful runs by default. On failure, inspect `XyceRunError.run_dir`, stdout and stderr. An enclosing temporary directory still has its own lifetime.
+
+Graph measurements load all numbered reports before cleanup, including those produced by a step inside an include file. With multiple reports, select one by its original step number, for example `result.measurements("measurements[2]")`. To inspect every crossing in a continuous measurement file, use `parse_measurement_records(text)`. See the [migration guide](docs/migration.md) for explicit output selection.
 
 ## Existing files and advanced analyses
 

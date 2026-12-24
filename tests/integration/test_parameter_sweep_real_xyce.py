@@ -60,3 +60,21 @@ R1 1 0 {RLOAD}
     assert result.run(0).error is not None
     assert result.run(0).error.run_dir.exists()
     assert result.run(1).result.output("waveforms").frame.iloc[0]["V(1)"] == pytest.approx(1.0)
+
+
+def test_comma_separated_parameter_cannot_be_replaced(tmp_path, xyce_path_or_skip):
+    project = XyceProject("native", """* existing declaration
+.PARAM A=1,RLOAD=9000
+V1 1 0 10
+R1 1 2 {RLOAD}
+R2 2 0 1000
+.OP
+.PRINT DC FORMAT=CSV FILE=out.csv V(2)
+.END
+""", (OutputSpec.csv("v", "out.csv"),))
+    original = project.run(xyce_path=xyce_path_or_skip, base_out_dir=tmp_path)
+    assert original.output("v").frame.iloc[0, 0] == pytest.approx(1)
+    with pytest.raises(ValueError, match="top-level"):
+        XyceParameterSweep(project, [{"rload": 1000}]).run(
+            xyce_path=xyce_path_or_skip, base_out_dir=tmp_path)
+    assert list(tmp_path.iterdir()) == [original.run_dir]

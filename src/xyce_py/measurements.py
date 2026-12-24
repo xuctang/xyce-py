@@ -28,12 +28,12 @@ def _parse_measurement_value(value_text: str) -> float | None:
         return None
 
 
-def parse_measurements(measurement_text: str) -> Mapping[str, MeasurementResult]:
-    """Parse one name = value measurement report, preserving FAILED values."""
+def parse_measurement_records(measurement_text: str) -> tuple[MeasurementResult, ...]:
+    """Return every measurement in file order, including repeated events and FAILED."""
     if not isinstance(measurement_text, str):
         raise TypeError("measurement_text must be a string.")
 
-    measurements: dict[str, MeasurementResult] = {}
+    records = []
     for line_number, line in enumerate(measurement_text.splitlines(), start=1):
         stripped_line = line.strip()
         if not stripped_line or stripped_line.startswith("*"):
@@ -44,12 +44,18 @@ def parse_measurements(measurement_text: str) -> Mapping[str, MeasurementResult]
         name, value_text = (part.strip() for part in stripped_line.split("=", maxsplit=1))
         name = _validate_non_empty_string(name, f"measurement line {line_number} name")
         value_text = _validate_non_empty_string(value_text, f"measurement line {line_number} value")
-        if name in measurements:
-            raise ValueError(f"Duplicate measurement name: {name!r}.")
-        measurements[name] = MeasurementResult(
-            name=name,
-            value_text=value_text,
-            value=_parse_measurement_value(value_text),
-        )
+        records.append(MeasurementResult(name, value_text, _parse_measurement_value(value_text)))
+    return tuple(records)
 
+
+def parse_measurements(measurement_text: str) -> Mapping[str, MeasurementResult]:
+    """Index one report by unique name. Use parse_measurement_records for repeated events."""
+    measurements: dict[str, MeasurementResult] = {}
+    for record in parse_measurement_records(measurement_text):
+        if record.name in measurements:
+            raise ValueError(
+                f"Duplicate measurement name: {record.name!r}. "
+                "Use parse_measurement_records for repeated events."
+            )
+        measurements[record.name] = record
     return MappingProxyType(measurements)

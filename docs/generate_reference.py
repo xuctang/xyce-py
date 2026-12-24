@@ -7,13 +7,13 @@ import xyce_py
 
 
 def signature(obj):
-    if isinstance(obj, property):
+    if isinstance(obj, property) or obj is xyce_py.NetlistBody:
         return ""
     try:
         sig = inspect.signature(obj)
     except ValueError:  # Built-in exception constructors
         return ""
-    params = [p.replace(annotation=inspect.Parameter.empty) for p in sig.parameters.values()]
+    params = [p.replace(annotation=inspect.Parameter.empty) for p in sig.parameters.values() if not p.name.startswith("_")]
     if params and params[0].name == "self":
         params.pop(0)
     return str(sig.replace(parameters=params, return_annotation=inspect.Signature.empty))

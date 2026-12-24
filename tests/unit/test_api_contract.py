@@ -9,7 +9,7 @@ def test_top_level_interface():
     MeasureDirective OptionsDirective ParameterDirective PrintDirective
     XyceProcessResult XyceRunError run_xyce find_xyce_executable
     CircuitGraph CircuitTopologyError
-    MeasurementResult parse_measurements
+    MeasurementResult parse_measurements parse_measurement_records
     XyceProject XyceProjectResult
     OutputArtifact OutputSpec read_csv_output
     SweepRunResult XyceParameterSweep XyceParameterSweepResult

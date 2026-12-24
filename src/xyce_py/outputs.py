@@ -5,8 +5,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import csv
 import io
-from typing import TextIO
-from typing import Literal
+from typing import Literal, TextIO
 
 import pandas as pd
 
@@ -37,6 +36,8 @@ def validate_relative_output_path(output_path: object, field_name: str) -> str:
 
 def _header(line: str) -> list[str]:
     # Xyce emits bare commas even inside expressions such as Re(V(A,B)).
+    if "\0" in line:
+        raise ValueError("NUL in CSV header")
     fields = []
     depth = start = 0
     quote = ""
@@ -56,9 +57,12 @@ def _header(line: str) -> list[str]:
             fields.append(line[start:i].strip())
             start = i + 1
     fields.append(line[start:].strip())
-    if depth or quote or not all(fields):
+    if depth or quote:
         raise ValueError("Incomplete CSV header")
-    return [next(csv.reader([f], strict=True))[0] if f.startswith('"') else f for f in fields]
+    names = [next(csv.reader([f], strict=True))[0] if f.startswith('"') else f for f in fields]
+    if not all(name.strip() for name in names):
+        raise ValueError("Incomplete CSV header")
+    return names
 
 
 class _WaveformStream(io.TextIOBase):
@@ -68,10 +72,10 @@ class _WaveformStream(io.TextIOBase):
 
     def __init__(self, source: TextIO) -> None:
         self.source = source
-        names = _header(source.readline())
-        self.width = len(names)
+        self.names = _header(source.readline())
+        self.width = len(self.names)
         buffer = io.StringIO()
-        csv.writer(buffer, lineterminator="\n").writerow(names)
+        csv.writer(buffer, lineterminator="\n").writerow(self.names)
         self.header = buffer.getvalue()
         self.line = 1
 
@@ -81,6 +85,8 @@ class _WaveformStream(io.TextIOBase):
         lines = self.source.readlines(-1 if size is None else size)
         for line in lines:
             self.line += 1
+            if "\0" in line:
+                raise ValueError(f"NUL in CSV row {self.line}")
             # Numeric Xyce data normally needs only a delimiter count.
             if '"' in line:
                 try:
@@ -102,22 +108,45 @@ class _WaveformStream(io.TextIOBase):
 
 
 def read_csv_output(csv_path: Path | str) -> pd.DataFrame:
-    """Read a complete Xyce waveform, including differential and AC columns."""
+    """Read numeric Xyce waveforms, preserving repeated, differential and AC columns.
+
+    Explicit NaN and infinity markers retain their numeric meanings. For
+    arbitrary text columns use a text output and a suitable table reader.
+    """
     with Path(csv_path).open(encoding="utf-8-sig", newline="") as source:
         stream = _WaveformStream(source)
+        nan_markers = ["nan", "-nan", "+nan", "NaN", "-NaN", "+NaN", "NAN", "-NAN", "+NAN"]
         # pandas 3.1 unified its converters and deprecated float_precision.
         if tuple(map(int, pd.__version__.split(".")[:2])) < (3, 1):
-            frame = pd.read_csv(stream, float_precision="round_trip")
+            frame = pd.read_csv(
+                stream, float_precision="round_trip", keep_default_na=False, na_values=nan_markers
+            )
         else:
-            frame = pd.read_csv(stream)
+            frame = pd.read_csv(stream, keep_default_na=False, na_values=nan_markers)
     if frame.empty:
         raise ValueError(f"No waveform data in {csv_path}")
+    for column, dtype in frame.dtypes.items():
+        if dtype.kind not in "iuf":
+            raise ValueError(f"Non-numeric data in waveform column {column!r} in {csv_path}")
+    # pandas disambiguates labels positionally. Keep the actual correspondence
+    # so a literal suffix, a reordered frame or a column subset remains valid.
+    originals = {
+        column: name for column, name in zip(frame.columns, stream.names, strict=True)
+        if column != name
+    }
+    if originals:
+        frame.attrs["_xyce_native_columns"] = originals
     return frame
+
+
+def native_waveform_columns(frame: pd.DataFrame) -> list[object]:
+    originals = frame.attrs.get("_xyce_native_columns", {})
+    return [originals.get(column, column) for column in frame.columns]
 
 
 @dataclass(frozen=True)
 class OutputSpec:
-    """Declare a named CSV or text file relative to the run directory."""
+    """Declare a numeric waveform CSV or text file relative to the run directory."""
     name: str
     path: str
     kind: OutputKind = "csv"
@@ -143,6 +172,50 @@ class OutputSpec:
 
     def resolve_path(self, run_dir: Path) -> Path:
         return Path(run_dir) / self.path
+
+
+class _PrintOutput(OutputSpec):
+    """A CSV writer declared by a managed PRINT directive."""
+
+
+class _AutoMeasurement(OutputSpec):
+    """A graph measurement family identified by its step-zero path."""
+
+
+def measurement_index(prefix: str, filename: str) -> int | None:
+    if not filename.startswith(prefix):
+        return None
+    suffix = filename[len(prefix):]
+    return int(suffix) if suffix.isascii() and suffix.isdecimal() else None
+
+
+def measurement_files(run_dir: Path, prefix: str) -> dict[int, Path]:
+    found: dict[int, Path] = {}
+    for path in run_dir.iterdir():
+        index = measurement_index(prefix, path.name.lower())
+        if index is None:
+            continue
+        if not path.name.startswith(prefix):
+            # The filesystem decides if differently cased names alias a report.
+            expected = run_dir / path.name.lower()
+            if not expected.exists() or not expected.samefile(path):
+                continue
+        if index in found:
+            raise ValueError(f"Ambiguous measurement files for {prefix!r} step {index}.")
+        found[index] = path
+    return found
+
+
+def _expanded_specs(run_dir: Path, specs: Iterable[OutputSpec]) -> Iterable[OutputSpec]:
+    for spec in specs:
+        if isinstance(spec, _AutoMeasurement):
+            files = measurement_files(run_dir, spec.path.removesuffix("0"))
+            if files:
+                for index, path in sorted(files.items()):
+                    name = spec.name if len(files) == 1 and index == 0 else f"{spec.name}[{index}]"
+                    yield replace(spec, name=name, path=path.name)
+                continue
+        yield spec
 
 
 @dataclass(frozen=True)
@@ -200,11 +273,19 @@ def collect_output_artifacts(
     output_specs: Iterable[OutputSpec],
 ) -> Mapping[str, OutputArtifact]:
     specs = normalize_output_specs(output_specs)
-    cache: dict[tuple[Path, str], OutputArtifact] = {}
+    cache: dict[tuple[int, int, OutputKind], OutputArtifact] = {}
     artifacts = {}
-    for spec in specs:
-        key = (spec.resolve_path(run_dir), spec.kind)
-        if key not in cache or (spec.required and not cache[key].exists):
+    for spec in _expanded_specs(run_dir, specs):
+        if spec.name in artifacts:
+            raise ValueError(f"Duplicate output spec name: {spec.name!r}.")
+        path = spec.resolve_path(run_dir)
+        try:
+            stat = path.stat()
+        except FileNotFoundError:
+            artifacts[spec.name] = load_output_artifact(run_dir, spec)
+            continue
+        key = (stat.st_dev, stat.st_ino, spec.kind)
+        if key not in cache:
             cache[key] = load_output_artifact(run_dir, spec)
-        artifacts[spec.name] = replace(cache[key], spec=spec)
+        artifacts[spec.name] = replace(cache[key], spec=spec, path=path)
     return artifacts

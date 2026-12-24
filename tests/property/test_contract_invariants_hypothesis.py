@@ -8,7 +8,7 @@ from hypothesis import given, strategies as st
 from xyce_py import CircuitGraph
 from xyce_py import Capacitor, Resistor, SolveResult, VoltageSource
 pytestmark = pytest.mark.property
-NODE_NAMES = st.text(alphabet=string.ascii_letters + string.digits + '_', min_size=1, max_size=12).filter(lambda value: value not in {'gnd'} and (not value.startswith(('_DEV_', '_INT_'))))
+NODE_NAMES = st.text(alphabet=string.ascii_letters + string.digits + '_', min_size=1, max_size=12).filter(lambda value: value not in {'gnd'})
 
 @given(branch_lengths=st.lists(st.integers(min_value=1, max_value=5), min_size=1, max_size=8))
 def test_compiler_line_count_and_hidden_node_count_match_branch_lengths(branch_lengths):
