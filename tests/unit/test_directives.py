@@ -6,6 +6,40 @@ from xyce_py import CircuitGraph, XyceProject, XyceParameterSweep
 from xyce_py import Resistor, VoltageSource
 pytestmark = pytest.mark.unit
 
+
+@pytest.mark.parametrize("file", ["output.csv ", "out.csv;memo", "out file.csv", 'out".csv', "out{a}.csv", "out.csv,other"])
+def test_print_file_must_be_one_lossless_native_token(file):
+    with pytest.raises(ValueError, match="token"):
+        PrintDirective("DC", ["V(1)"], file=file)
+
+
+@pytest.mark.parametrize("variables", [["FILE=safe"], ["V(1)", "FORMAT", "=RAW"], ["PRECISION", "=1"], ["V(1)\n.FILE other"]])
+def test_print_variables_cannot_reassign_managed_controls(variables):
+    with pytest.raises(ValueError):
+        PrintDirective("DC", variables)
+
+
+def test_managed_tokens_preserve_expression_punctuation():
+    expression = '{IF(V(a)>0, V(a), V(b));0}'
+    assert expression in PrintDirective("TRAN", [expression]).to_spice()
+    for value in ("{IF(1,2,3)}", "'1 ; 2'"):
+        assert OptionsDirective("DEVICE", {"GMIN": value}).to_spice().endswith(f"GMIN={value}")
+
+
+@pytest.mark.parametrize("value", ["1 ; comment", "1\n+ OTHER=2", "1 OTHER=2", "1,OTHER=2", "1 2", "{1} {2}", "'1' 2"])
+def test_option_value_cannot_change_following_settings(value):
+    with pytest.raises(ValueError):
+        OptionsDirective("DEVICE", {"GMIN": value, "OTHER": 12})
+
+
+@pytest.mark.parametrize("directive", [PrintDirective, MeasureDirective])
+def test_analysis_type_is_one_normalized_marker(directive):
+    args = (["V(1)"],) if directive is PrintDirective else ("peak", "MAX V(1)")
+    assert directive(" tran_cont ", *args).analysis_type == "TRAN_CONT"
+    with pytest.raises(ValueError):
+        directive("TRAN FILE=other", *args)
+
+
 def test_parameter_directive_emits_exact_param_line_for_numeric_and_string_values():
     assert ParameterDirective('RLOAD', 1000).to_spice() == '.PARAM RLOAD=1000'
     assert ParameterDirective('tau_1', '1u').to_spice() == '.PARAM tau_1=1u'

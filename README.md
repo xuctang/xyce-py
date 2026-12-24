@@ -70,7 +70,7 @@ with TemporaryDirectory() as directory:
 
 Use `precision` for waveform digits and `MEASDGT` for measurement digits. Omitting either keeps the corresponding Xyce default. Neither setting controls the integration step. Fast edges may round to the same printed time, and a native step can restart the time axis. Keep all samples in order.
 
-Use TIME for physical time. A row index selects a sample on Xyce's adaptive grid. Graph simulations load declared outputs before cleaning successful temporary runs. Pass `keep_run_dir=True` to retain the files. Projects and sweeps retain successful runs by default. On failure, inspect `XyceRunError.run_dir`, stdout and stderr. An enclosing temporary directory still has its own lifetime.
+Use TIME for physical time. A row index selects a sample on Xyce's adaptive grid. Graph simulations load declared outputs before cleaning successful temporary runs. Pass `keep_run_dir=True` to retain the files. Projects and sweeps retain successful runs by default. With cleanup enabled, only private temporary directories are removed recursively. Named and caller-supplied directories keep unrelated files, including unlisted solver output. On failure, inspect `XyceRunError.run_dir`, stdout and stderr. An enclosing temporary directory still has its own lifetime.
 
 Graph measurements load all numbered reports before cleanup, including those produced by a step inside an include file. With multiple reports, select one by its original step number, for example `result.measurements("measurements[2]")`. To inspect every crossing in a continuous measurement file, use `parse_measurement_records(text)`. See the [migration guide](docs/migration.md) for explicit output selection.
 

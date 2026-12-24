@@ -398,6 +398,17 @@ def test_same_scalar_has_one_spice_representation(value, token):
     assert OptionsDirective("DEVICE", {"GMIN": value}).to_spice() == f".OPTIONS DEVICE GMIN={token}"
 
 
+@pytest.mark.parametrize("value", [np.timedelta64(10, "ns"), np.timedelta64(10, "us"), pd.Timedelta("10ns"), pd.Timestamp("2020-01-01")])
+def test_time_scalars_cannot_be_implicitly_emitted_as_numbers(value):
+    for model in (VoltageSource, CurrentSource, Resistor):
+        with pytest.raises(TypeError):
+            model("x", value)
+    with pytest.raises(TypeError):
+        ParameterDirective("ref", value)
+    with pytest.raises(TypeError):
+        OptionsDirective("DEVICE", {"GMIN": value})
+
+
 @pytest.mark.parametrize("value, error", [
     (True, TypeError), (np.bool_(False), TypeError), (float("nan"), ValueError),
     (np.float32("-inf"), ValueError), (float("inf"), ValueError),

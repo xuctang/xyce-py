@@ -238,27 +238,40 @@ def test_failed_points_detach_frames_and_preserve_evidence(tmp_path, workers):
     assert isinstance(restored.run(1).error.cause, FileNotFoundError)
 
 
-def test_interrupt_stops_active_parallel_solvers_and_descendants(tmp_path):
+@pytest.mark.parametrize("interrupt_at", ["input", "consumer"])
+def test_interrupt_stops_active_parallel_solvers_and_descendants(tmp_path, interrupt_at):
     import sys
 
     child = ('import pathlib,time; pathlib.Path("started").touch(); '
              'time.sleep(1); pathlib.Path("finished").touch()')
-    deck = ('# title\n"""\n.END\n"""\nimport subprocess,sys,time\n'
+    deck = ('# title\n"""\n.END\n"""\nimport subprocess,sys,time,os\n'
+            'if os.getcwd().endswith("_0000"): sys.exit(0)\n'
             f'subprocess.Popen([sys.executable, "-c", {child!r}])\n'
             'time.sleep(1)\nopen("finished", "w").close()\n')
 
-    def points():
-        yield {}
-        yield {}
+    def wait_for_children():
         deadline = time.monotonic() + 5
         while len(list(tmp_path.glob("*/started"))) < 2 and time.monotonic() < deadline:
             time.sleep(0.01)
         assert len(list(tmp_path.glob("*/started"))) == 2
-        raise KeyboardInterrupt
+
+    def points():
+        yield {}
+        yield {}
+        yield {}
+        if interrupt_at == "input":
+            wait_for_children()
+            raise KeyboardInterrupt
 
     sweep = XyceParameterSweep(XyceProject("interrupt", deck), points())
+    runs = sweep.iter_runs(xyce_path=sys.executable, base_out_dir=tmp_path,
+                           run_name="point", max_workers=3, keep_run_dirs=False)
+    assert next(runs).index == 0
     with pytest.raises(KeyboardInterrupt):
-        sweep.run(xyce_path=sys.executable, base_out_dir=tmp_path,
-                  max_workers=3, keep_run_dirs=False)
+        if interrupt_at == "consumer":
+            wait_for_children()
+            runs.throw(KeyboardInterrupt())
+        else:
+            next(runs)
     assert len(list(tmp_path.glob("*/circuit.cir"))) == 2
     assert not list(tmp_path.glob("*/finished"))

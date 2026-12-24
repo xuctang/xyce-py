@@ -12,11 +12,11 @@ pytestmark = pytest.mark.unit
 NETLIST = "* native project\n.END\n"
 
 
-def install_solver(monkeypatch, *, files=None, returncode=0):
+def install_solver(monkeypatch, *, files=None, returncode=0, content=NETLIST):
     calls = []
     def execute(args, *, xyce_path, cwd, timeout):
         calls.append((args, xyce_path, cwd, timeout))
-        assert (cwd / "circuit.cir").read_text() == NETLIST
+        assert (cwd / "circuit.cir").read_text() == content
         for name, text in (files or {}).items():
             path = cwd / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -268,14 +268,154 @@ def measuring_graph():
     return graph
 
 
-def test_existing_auto_measurements_are_never_reused_or_removed(tmp_path, measuring_graph):
+@pytest.mark.parametrize("source", ["compiled", "rebuilt", "file", "sweep"])
+@pytest.mark.parametrize("selected", [False, True])
+def test_existing_measurements_are_never_reused_or_removed(
+    tmp_path, measuring_graph, monkeypatch, source, selected,
+):
+    from xyce_py import XyceParameterSweep
+
+    calls = install_solver(monkeypatch)
+    outputs = [OutputSpec.text("last", "circuit.cir.mt1")] if selected else []
+    project = measuring_graph.compile_project("native", [".TRAN 1u 2u"], outputs)
+    if source == "rebuilt":
+        project = XyceProject(project.name, project.netlist_content, project.output_specs)
+    if source in ("file", "sweep"):
+        path = tmp_path / "source.cir"
+        path.write_text(project.netlist_content)
+        project = XyceProject.from_file(path, output_specs=project.output_specs)
+    target = tmp_path / "case_0000"
+    target.mkdir()
+    existing = target / ("circuit.cir.mt0" if selected else "circuit.cir.mt3")
+    existing.write_bytes(b"PEAK = 42")
+    with pytest.raises(FileExistsError, match=existing.name):
+        if source == "sweep":
+            XyceParameterSweep(project, [{"x": 1}]).run(
+                xyce_path=sys.executable, base_out_dir=tmp_path, run_name="case", keep_run_dirs=False,
+            )
+        else:
+            project.run(xyce_path=sys.executable, target_dir=target, keep_run_dir=False)
+    assert not calls and list(target.iterdir()) == [existing]
+    assert existing.read_bytes() == b"PEAK = 42"
+
+
+def test_reused_auto_reader_protects_reports_without_local_writer(tmp_path, monkeypatch, measuring_graph):
+    calls = install_solver(monkeypatch)
     project = measuring_graph.compile_project("native", [".TRAN 1u 2u"])
     existing = tmp_path / "circuit.cir.mt3"
-    existing.write_text("PEAK = 42")
-    with pytest.raises(FileExistsError, match="mt3"):
+    existing.write_bytes(b"old")
+    with pytest.raises(FileExistsError):
+        XyceProject("reader", NETLIST, project.output_specs).run(
+            xyce_path=sys.executable, target_dir=tmp_path, keep_run_dir=False)
+    assert not calls and existing.read_bytes() == b"old"
+
+
+@pytest.mark.parametrize("mode, suffix", [
+    ("TRAN", ".mt"), ("AC", ".ma"), ("DC", ".ms"),
+    ("TRAN_CONT", "_peak.mt"), ("AC_CONT", "_peak.ma"), ("DC_CONT", "_peak.ms"),
+])
+@pytest.mark.parametrize("placement", ["body", "tail"])
+def test_typed_writers_protect_unselected_steps(tmp_path, monkeypatch, mode, suffix, placement):
+    from xyce_py import CircuitGraph, MeasureDirective
+
+    calls = install_solver(monkeypatch)
+    graph = CircuitGraph()
+    graph.add_node("gnd", is_ground=True)
+    measure = MeasureDirective(mode, "Peak", "MAX V(1)")
+    directives = [".STEP PARAM x LIST 1 2", "." + mode.split("_")[0]]
+    if placement == "body":
+        graph.add_directive(measure)
+    else:
+        directives.append(measure)
+    prefix = "circuit.cir" + suffix
+    project = graph.compile_project("typed", directives, [OutputSpec.text("first", prefix + "0")])
+    existing = tmp_path / (prefix + "1")
+    existing.write_bytes(b"original")
+    with pytest.raises(FileExistsError):
         project.run(xyce_path=sys.executable, target_dir=tmp_path, keep_run_dir=False)
-    assert existing.read_text() == "PEAK = 42"
-    assert not (tmp_path / "circuit.cir").exists()
+    assert not calls and existing.read_bytes() == b"original"
+
+
+@pytest.mark.parametrize("name", ["last", "measurements"])
+@pytest.mark.parametrize("present", [False, True])
+def test_explicit_alias_selection_depends_on_target_volume(
+    monkeypatch, tmp_path, measuring_graph, name, present,
+):
+    probe = tmp_path / "probe"
+    probe.touch()
+    insensitive = (tmp_path / "PROBE").exists()
+    spec = OutputSpec.text(name, "CIRCUIT.CIR.MT1", required=False)
+    project = measuring_graph.compile_project("native", [".TRAN 1u 2u"], [spec])
+    files = {"circuit.cir.mt0": "PEAK = 1"}
+    if present:
+        files["circuit.cir.mt1"] = "PEAK = 2"
+    calls = install_solver(monkeypatch, files=files, content=project.netlist_content)
+    if not insensitive and name == "measurements":
+        with pytest.raises(ValueError, match="Duplicate"):
+            project.run(xyce_path=sys.executable, target_dir=tmp_path)
+        assert not calls
+        return
+    result = project.run(xyce_path=sys.executable, target_dir=tmp_path)
+    if insensitive:
+        assert list(result.outputs) == [name]
+        assert result.output(name).text == ("PEAK = 2" if present else None)
+    else:
+        assert not result.output(name).exists
+        assert len(result.outputs) == 1 + len(files)
+
+
+@pytest.mark.parametrize("extra", [False, True])
+def test_named_cleanup_removes_only_empty_directories_it_created(tmp_path, monkeypatch, extra):
+    files = {"sub/report.txt": "text"}
+    if extra:
+        files["sub/other"] = "preserved"
+    install_solver(monkeypatch, files=files)
+    project = XyceProject("native", NETLIST, (OutputSpec.text("report", "sub/report.txt"),))
+    result = project.run(xyce_path=sys.executable, base_out_dir=tmp_path,
+                         run_name="named", keep_run_dir=False)
+    if extra:
+        assert (result.run_dir / "sub/other").read_text() == "preserved"
+        assert not result.output("report").path.exists()
+    else:
+        assert not result.run_dir.exists()
+
+
+@pytest.mark.parametrize("child_finishes_first", [True, False])
+def test_named_cleanup_preserves_nested_run(monkeypatch, tmp_path, child_finishes_first):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    started, captured, release = Event(), Event(), Event()
+    def execute(args, *, xyce_path, cwd, timeout):
+        if cwd.name == "outer":
+            started.set()
+            assert captured.wait(5)
+        else:
+            (cwd / "result.txt").write_text("child")
+            if not child_finishes_first:
+                captured.set()
+                assert release.wait(5)
+        return XyceProcessResult((xyce_path, *args), cwd, 0, "", "", 0.1)
+
+    monkeypatch.setattr(netlists, "run_xyce", execute)
+    parent = XyceProject("outer", NETLIST)
+    child = XyceProject("child", NETLIST, (OutputSpec.text("report", "result.txt"),))
+    with ThreadPoolExecutor(2) as pool:
+        outer = pool.submit(parent.run, xyce_path=sys.executable, base_out_dir=tmp_path,
+                            run_name="outer", keep_run_dir=False)
+        assert started.wait(5)
+        inner = pool.submit(child.run, xyce_path=sys.executable, base_out_dir=tmp_path,
+                            run_name="outer/child")
+        try:
+            if child_finishes_first:
+                inner.result()
+                captured.set()
+            assert not outer.result().netlist_path.exists()
+        finally:
+            release.set()
+        result = inner.result()
+    assert result.netlist_path.read_text() == NETLIST
+    assert result.output("report").path.read_text() == "child"
 
 
 @pytest.mark.parametrize("indices", [(2,), (0, 2)])

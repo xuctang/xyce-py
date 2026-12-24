@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import csv
 import io
+import os
 from typing import Literal, TextIO
 
 import pandas as pd
@@ -110,6 +111,8 @@ class _WaveformStream(io.TextIOBase):
 def read_csv_output(csv_path: Path | str) -> pd.DataFrame:
     """Read numeric Xyce waveforms, preserving repeated, differential and AC columns.
 
+    Validation covers record structure and numeric types. Range and rounding
+    follow pandas conversion, including possible overflow and underflow.
     Explicit NaN and infinity markers retain their numeric meanings. For
     arbitrary text columns use a text output and a suitable table reader.
     """
@@ -151,6 +154,7 @@ class OutputSpec:
     path: str
     kind: OutputKind = "csv"
     required: bool = True
+    _role: Literal["print", "report"] | None = field(default=None, kw_only=True, compare=False, repr=False)
 
     def __post_init__(self) -> None:
         name = _validate_non_empty_string(self.name, "name")
@@ -174,12 +178,16 @@ class OutputSpec:
         return Path(run_dir) / self.path
 
 
-class _PrintOutput(OutputSpec):
-    """A CSV writer declared by a managed PRINT directive."""
-
-
 class _AutoMeasurement(OutputSpec):
     """A graph measurement family identified by its step-zero path."""
+
+    @property
+    def prefix(self) -> str:
+        return self.path.removesuffix("0")
+
+    def candidate(self, spec: OutputSpec) -> bool:
+        return (spec.kind == "text" and not isinstance(spec, _AutoMeasurement)
+                and measurement_index(self.prefix, str(Path(spec.path)).lower()) is not None)
 
 
 def measurement_index(prefix: str, filename: str) -> int | None:
@@ -198,7 +206,10 @@ def measurement_files(run_dir: Path, prefix: str) -> dict[int, Path]:
         if not path.name.startswith(prefix):
             # The filesystem decides if differently cased names alias a report.
             expected = run_dir / path.name.lower()
-            if not expected.exists() or not expected.samefile(path):
+            try:
+                if not os.path.samestat(expected.lstat(), path.lstat()):
+                    continue
+            except FileNotFoundError:
                 continue
         if index in found:
             raise ValueError(f"Ambiguous measurement files for {prefix!r} step {index}.")
@@ -206,14 +217,35 @@ def measurement_files(run_dir: Path, prefix: str) -> dict[int, Path]:
     return found
 
 
+def select_output_specs(run_dir: Path, specs: tuple[OutputSpec, ...]) -> tuple[OutputSpec, ...]:
+    """Resolve explicit subset aliases after protection and before the solver runs."""
+    def selected(family: _AutoMeasurement) -> bool:
+        for spec in specs:
+            if family.candidate(spec):
+                path = spec.resolve_path(run_dir)
+                expected = run_dir / path.name.lower()
+                # Even a missing optional step selects the family on this volume.
+                expected.touch(exist_ok=False)
+                try:
+                    if path.exists() and expected.samefile(path):
+                        return True
+                finally:
+                    expected.unlink()
+        return False
+
+    return normalize_output_specs(
+        spec for spec in specs if not isinstance(spec, _AutoMeasurement) or not selected(spec)
+    )
+
+
 def _expanded_specs(run_dir: Path, specs: Iterable[OutputSpec]) -> Iterable[OutputSpec]:
     for spec in specs:
         if isinstance(spec, _AutoMeasurement):
-            files = measurement_files(run_dir, spec.path.removesuffix("0"))
+            files = measurement_files(run_dir, spec.prefix)
             if files:
                 for index, path in sorted(files.items()):
                     name = spec.name if len(files) == 1 and index == 0 else f"{spec.name}[{index}]"
-                    yield replace(spec, name=name, path=path.name)
+                    yield OutputSpec(name, path.name, "text", _role="report")
                 continue
         yield spec
 
@@ -228,15 +260,23 @@ class OutputArtifact:
     text: str | None = None
 
 
-def normalize_output_specs(output_specs: Iterable[OutputSpec]) -> tuple[OutputSpec, ...]:
+def normalize_output_specs(
+    output_specs: Iterable[OutputSpec], *, defer_aliases: bool = False,
+) -> tuple[OutputSpec, ...]:
     specs = tuple(output_specs)
-    seen_names: set[str] = set()
+    seen_names: dict[str, OutputSpec] = {}
     for spec in specs:
         if not isinstance(spec, OutputSpec):
             raise TypeError("output_specs must contain only OutputSpec instances.")
-        if spec.name in seen_names:
+        previous = seen_names.get(spec.name)
+        if previous is not None:
+            if defer_aliases and (
+                (isinstance(spec, _AutoMeasurement) and spec.candidate(previous))
+                or (isinstance(previous, _AutoMeasurement) and previous.candidate(spec))
+            ):
+                continue
             raise ValueError(f"Duplicate output spec name: {spec.name!r}.")
-        seen_names.add(spec.name)
+        seen_names[spec.name] = spec
     return specs
 
 

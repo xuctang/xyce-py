@@ -8,8 +8,9 @@ from typing import Union
 
 from ._validation import FrozenMapping, format_spice_value, owned_items
 from ._validation import validate_non_empty_string as _validate_non_empty_string
-from .outputs import OutputSpec, _PrintOutput, validate_relative_output_path
+from .outputs import OutputSpec, validate_relative_output_path
 
+MEASUREMENT_SUFFIXES = {"TRAN": "mt", "AC": "ma", "DC": "ms"}
 DirectiveValue = Union[str, int, float, Real]
 _SPICE_IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
@@ -22,15 +23,30 @@ def _validate_spice_identifier(value: object, field_name: str) -> str:
 
 
 def _normalize_analysis_type(analysis_type: object) -> str:
-    analysis_type = _validate_non_empty_string(analysis_type, "analysis_type").upper()
+    analysis_type = _validate_non_empty_string(analysis_type, "analysis_type").strip().upper()
     if analysis_type.startswith("."):
         raise ValueError("analysis_type must not include the leading '.'.")
-    return analysis_type
+    return _validate_spice_identifier(analysis_type, "analysis_type")
+
+
+def measurement_family(mode: str) -> str:
+    if mode == "OP":
+        return "DC"
+    family = mode.removesuffix("_CONT")
+    return family if family in MEASUREMENT_SUFFIXES else mode
+
+
+def measurement_declaration(key: str, text: str) -> tuple[str, str] | None:
+    if key in {".MEAS", ".MEASURE"}:
+        fields = text.split(maxsplit=2)
+        if len(fields) >= 2:
+            return fields[0].upper(), fields[1].upper()
+    return None
 
 
 @dataclass(frozen=True)
 class ParameterDirective:
-    """A native top-level parameter declaration."""
+    """A native parameter declaration in the surrounding scope."""
 
     name: str
     value: DirectiveValue
@@ -66,7 +82,12 @@ class OptionsDirective:
             option_name = _validate_spice_identifier(option_name, "values key").upper()
             if option_name in normalized_values:
                 raise ValueError(f"Duplicate option name: {option_name!r}.")
-            normalized_values[option_name] = format_spice_value(option_value, "values value")
+            value = format_spice_value(option_value, "values value")
+            visible = _visible_text(value)
+            if (value.splitlines() != [value] or ";" in visible
+                    or any(_assignment_names(value)) or re.search(r"[\s,]", visible.strip())):
+                raise ValueError("An option value must be a single value without assignments or comments.")
+            normalized_values[option_name] = value
         object.__setattr__(self, "package", package)
         object.__setattr__(self, "values", FrozenMapping(normalized_values))
 
@@ -101,10 +122,18 @@ class PrintDirective:
         if not variables:
             raise ValueError("variables must be a non-empty iterable of strings.")
         object.__setattr__(self, "analysis_type", _normalize_analysis_type(analysis_type))
-        object.__setattr__(self, "variables", tuple(
+        normalized_variables = tuple(
             _validate_non_empty_string(item, "variables item") for item in variables
-        ))
-        object.__setattr__(self, "file", validate_relative_output_path(file, "file"))
+        )
+        variable_text = " ".join(normalized_variables)
+        if (variable_text.splitlines() != [variable_text] or ";" in _visible_text(variable_text)
+                or {"FILE", "FORMAT", "PRECISION"}.intersection(_assignment_names(variable_text))):
+            raise ValueError("variables must not change managed PRINT controls or introduce comments.")
+        object.__setattr__(self, "variables", normalized_variables)
+        file = validate_relative_output_path(file, "file")
+        if re.search(r"[\s;'\"{},=()]", file):
+            raise ValueError("file must be a single lossless Xyce token.")
+        object.__setattr__(self, "file", file)
         if precision is not None:
             if isinstance(precision, bool) or not isinstance(precision, int):
                 raise TypeError("precision must be an integer.")
@@ -122,7 +151,7 @@ class PrintDirective:
 
     def output_spec(self) -> OutputSpec:
         """Return the required CSV output represented by this directive."""
-        return _PrintOutput(self.name, self.file)
+        return OutputSpec(self.name, self.file, _role="print")
 
 
 @dataclass(frozen=True)
@@ -146,18 +175,8 @@ _ASSIGNMENT = re.compile(r"(?:^|[\s,])([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)")
 
 
 def _without_comment(line: str) -> str:
-    if ";" not in line:
-        return line
-    quote = ""
-    for index, char in enumerate(line):
-        if quote:
-            if char == quote:
-                quote = ""
-        elif char in "'\"":
-            quote = char
-        elif char == ";":
-            return line[:index]
-    return line
+    index = _visible_text(line).find(";")
+    return line if index < 0 else line[:index]
 
 
 def _statements(lines: Iterable[str]) -> Iterator[str]:
@@ -198,9 +217,28 @@ def _top_level(lines: Iterable[str]) -> Iterator[tuple[str, str]]:
                 return
 
 
-def has_top_level_end(content: str) -> bool:
-    """Skip the native title, which is never a directive."""
-    return any(key == ".END" for key, _ in _top_level(content.splitlines()[1:]))
+def measurement_prefix(mode: str, name: str) -> str | None:
+    """Return the numbered report prefix for a known Xyce measurement mode."""
+    mode = mode.upper()
+    suffix = MEASUREMENT_SUFFIXES.get(measurement_family(mode))
+    if suffix is None:
+        return None
+    stem = f"circuit.cir_{name.lower()}" if mode.endswith("_CONT") else "circuit.cir"
+    return f"{stem}.{suffix}"
+
+
+def project_measurement_prefixes(content: str) -> tuple[str, ...]:
+    """Collect local report writers in the same pass that checks the deck terminator."""
+    prefixes: dict[str, None] = {}
+    for key, text in _top_level(content.splitlines()[1:]):
+        if key == ".END":
+            return tuple(prefixes)
+        declaration = measurement_declaration(key, text)
+        if declaration:
+            prefix = measurement_prefix(*declaration)
+            if prefix:
+                prefixes[prefix] = None
+    raise ValueError("netlist_content must contain a top-level '.END' line.")
 
 
 def validate_directive_text(value: object) -> str:
@@ -211,7 +249,12 @@ def validate_directive_text(value: object) -> str:
 
 
 def _assignment_names(text: str) -> Iterator[str]:
-    # Mask only expressions, so commas and comparisons inside them are opaque.
+    for match in _ASSIGNMENT.finditer(_visible_text(text)):
+        yield match.group(1).upper()
+
+
+def _visible_text(text: str) -> str:
+    # Preserve offsets while hiding punctuation owned by quoted or braced expressions.
     if any(c in text for c in "{'\""):
         chars = list(text)
         depth = 0
@@ -228,18 +271,26 @@ def _assignment_names(text: str) -> Iterator[str]:
                 depth -= 1
             elif not depth:
                 continue
-            chars[index] = " "
+            chars[index] = "_"
         text = "".join(chars)
-    for match in _ASSIGNMENT.finditer(text):
-        yield match.group(1).upper()
+    return text
 
 
-def _declarations(lines: Iterable[str], managed: set[tuple[str, str]], *, fragment: bool) -> set[str]:
+def _declarations(
+    lines: Iterable[str], managed: set[tuple[str, str]], *, fragment: bool,
+    managed_measurements: set[tuple[str, str]] | None = None,
+) -> set[str]:
     parameters: set[str] = set()
     seen: set[tuple[str, str]] = set()
+    measurements: set[tuple[str, str]] = set()
     for key, text in _top_level(lines):
         if fragment and key == ".END":
             raise ValueError("Graph fragments must not include .END.")
+        if managed_measurements and (declaration := measurement_declaration(key, text)):
+            declaration = measurement_family(declaration[0]), declaration[1]
+            if declaration in measurements and declaration in managed_measurements:
+                raise ValueError(f"Duplicate managed measurement: {declaration[0]}.{declaration[1]}.")
+            measurements.add(declaration)
         if key == ".PARAM":
             for name in _assignment_names(text):
                 if name in parameters:
@@ -260,7 +311,11 @@ def existing_param_names(netlist_content: str) -> set[str]:
 
 
 def validate_directive_blocks(
-    blocks: Iterable[str], *, managed_options: Iterable[OptionsDirective] = ()
+    blocks: Iterable[str], *, managed_options: Iterable[OptionsDirective] = (),
+    managed_measurements: Iterable[tuple[str, str]] = (),
 ) -> None:
     managed = {(item.package, name) for item in managed_options for name in item.values}
-    _declarations((line for block in blocks for line in block.splitlines()), managed, fragment=True)
+    _declarations(
+        (line for block in blocks for line in block.splitlines()), managed, fragment=True,
+        managed_measurements=set(managed_measurements),
+    )

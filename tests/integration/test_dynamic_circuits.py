@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from xyce_py import (
-    CircuitGraph, Resistor, VoltageSource, OutputSpec, XyceProject,
+    CircuitGraph, Resistor, VoltageSource, OutputSpec, XyceProject, MeasureDirective,
     BehavioralSource, Subcircuit, RawTwoTerminalElement, PrintDirective,
     read_csv_output, run_xyce, parse_measurement_records,
 )
@@ -168,9 +168,15 @@ def test_nonlinear_rc_with_graph_renderer(tmp_path, xyce_path_or_skip):
 def test_internal_ground_of_single_terminal_subcircuit(tmp_path, xyce_path_or_skip):
     graph = CircuitGraph(xyce_path_or_skip, tmp_path)
     graph.add_node("g", True)
-    graph.add_directive(".SUBCKT SRC p\nVsrc p 0 DC 3\n.ENDS SRC")
+    graph.add_directive(".SUBCKT SRC p")
+    graph.add_parameter("gain", 2)
+    graph.add_directive("Vsrc p 0 DC {gain}\n.ENDS SRC")
+    graph.add_parameter("gain", 3)
+    graph.add_branch("ref", "g", [VoltageSource("ref", "{gain}")])
     graph.add_device(Subcircuit("u", "SRC", 1), ["out"])
-    assert graph.simulate_op().solved_graph().nodes["out"]["solved_voltage"] == 3
+    nodes = graph.simulate_op().solved_graph().nodes
+    assert nodes["out"]["solved_voltage"] == 2
+    assert nodes["ref"]["solved_voltage"] == 3
 
 
 @pytest.mark.parametrize("initial", [0.2, 0.8])
@@ -224,15 +230,17 @@ def test_included_step_reports_survive_cleanup(tmp_path, xyce_path_or_skip):
 
 
 def test_continuous_events_keep_repeated_names(tmp_path, xyce_path_or_skip):
-    p = XyceProject("events", """* pulse crossings
-V1 1 0 PULSE(0 1 1u 1n 1n 1u 2u)
-R1 1 0 10
-.TRAN 1u 6u
-.MEASURE TRAN_CONT count WHEN V(1)=0.5
-.PRINT TRAN FORMAT=CSV FILE=w.csv V(1)
-.END
-""", [OutputSpec.text("events", "circuit.cir_count.mt0")])
-    result = p.run(xyce_path=xyce_path_or_skip, base_out_dir=tmp_path)
+    graph = CircuitGraph(xyce_path_or_skip, tmp_path)
+    graph.add_node("g", True)
+    graph.add_branch("a", "g", [VoltageSource("src", 0, "PULSE(0 1 1u 1n 1n 1u 2u)")])
+    graph.add_branch("a", "g", [Resistor("r", 10)])
+    graph.add_directive(MeasureDirective("TRAN_CONT", "Count", "WHEN V(N_1)=0.5"))
+    graph.add_measurement("TRAN", "peak", lambda n: f"MAX V({n['a']})")
+    assert graph.simulate_op().solved_graph().nodes["a"]["solved_voltage"] == pytest.approx(0)
+    result = graph.simulate(".TRAN 1u 6u", output_specs=[
+        OutputSpec.text("events", "circuit.cir_count.mt0"),
+    ])
+    assert result.measurements()["PEAK"].value == pytest.approx(1)
     events = parse_measurement_records(result.output("events").text)
     assert [record.name for record in events] == ["COUNT"] * 5
     assert [record.value for record in events] == pytest.approx(

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Generator, Iterable, Iterator, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from copy import deepcopy
 from dataclasses import dataclass, field
@@ -134,13 +134,15 @@ class XyceParameterSweep:
     def iter_runs(self, *, xyce_path: str | None = None,
                   base_out_dir: Path | str = "_xyce_runs", run_name: str | None = None,
                   keep_run_dirs: bool = True, timeout: float | None = None,
-                  max_workers: int = 1) -> Iterator[SweepRunResult]:
+                  max_workers: int = 1) -> Generator[SweepRunResult, None, None]:
         """Yield ordered outcomes with at most ``max_workers`` points in flight.
 
         Solver failures become point outcomes; input, configuration and solver
         discovery errors propagate. Closing the iterator cancels queued work and
-        waits for running points before returning. KeyboardInterrupt stops
-        active solver process trees for this iteration.
+        waits for running points before returning. A KeyboardInterrupt
+        inside the generator stops its active solver trees. To propagate an
+        interrupt from the consumer, call runs.throw(exc) on the suspended
+        generator. This cancels active work and re-raises the interrupt.
         """
         if isinstance(max_workers, bool) or not isinstance(max_workers, int):
             raise TypeError("max_workers must be an integer.")

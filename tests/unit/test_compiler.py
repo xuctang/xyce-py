@@ -119,13 +119,16 @@ def test_parameter_validation_keeps_subcircuit_and_global_scopes_separate():
     graph = series(1)
     graph.add_parameter("gain", 1)
     graph.add_directive(".GLOBAL_PARAM GAIN=2")
-    graph.add_directive(".SUBCKT amp in out\n.PARAM gain=3\nR1 in out {gain}\n.ENDS")
+    graph.add_directive(".SUBCKT amp in out")
+    graph.add_parameter("GAIN", 3)
+    graph.add_directive("R1 in out {gain}\n.ENDS")
     body = graph.compile_body()
+    graph.add_parameter("GAIN", 4)
     with pytest.raises(ValueError, match="Duplicate"):
-        graph.add_parameter("GAIN", 4)
+        graph.compile_body()
     with pytest.raises(ValueError, match="Duplicate"):
         body.to_project("invalid", [".PARAM Gain=4", ".OP"])
-    assert graph.compile_body().lines == body.lines
+    assert ".PARAM GAIN=3" in body.lines
 
 
 def test_unknown_rendered_key_fails_during_compilation():
@@ -182,13 +185,43 @@ def test_measurement_names_are_unique_across_managed_declarations_and_tail(graph
 
     first, second = (mapped, literal) if graph_first else (literal, mapped)
     first()
-    with pytest.raises(ValueError, match="Duplicate"):
-        second()
     body = graph.compile_body()
+    second()
+    with pytest.raises(ValueError, match="Duplicate"):
+        graph.compile_body()
     if not graph_first:
         assert not body.to_project("run", [".TRAN 1u 1m"]).output_specs
     with pytest.raises(ValueError, match="Duplicate"):
         body.to_project("run", [".TRAN 1u 1m", lambda n: native])
+
+
+@pytest.mark.parametrize("other", [
+    ".MeAs TRAN PEAK MIN V(1)",
+    ".measure tran\n+ Peak MIN V(1)",
+    MeasureDirective("TRAN_CONT", "Peak", "WHEN V(1)=1"),
+])
+def test_managed_names_conflict_with_native_and_continuous_in_body_or_tail(other):
+    graph = series(1)
+    graph.add_measurement("TRAN", "peak", lambda n: "MAX V(2)")
+    with pytest.raises(ValueError, match="Duplicate"):
+        graph.compile_project("run", [".TRAN 1u 1m", other])
+    graph.add_directive(other)
+    with pytest.raises(ValueError, match="Duplicate"):
+        graph.compile_body()
+
+
+@pytest.mark.parametrize("analysis", ["AC", "TRAN", "DC"])
+def test_continuous_modes_select_by_family_without_automatic_collection(analysis):
+    graph = series(1)
+    for kind in ("AC", "TRAN", "DC"):
+        graph.add_directive(MeasureDirective(kind + "_CONT", "event", "WHEN V(1)=1"))
+    with pytest.raises(ValueError, match="analysis_type"):
+        graph.compile_body()
+    body = graph.compile_body(analysis_type="OP" if analysis == "DC" else analysis)
+    assert [line for line in body.lines if line.startswith(".MEASURE")] == [
+        f".MEASURE {analysis}_CONT event WHEN V(1)=1",
+    ]
+    assert not body.measurement_analyses
 
 
 def test_solver_options_cannot_be_silently_redefined():

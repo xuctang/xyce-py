@@ -109,7 +109,7 @@ def test_native_block_keeps_indentation():
     assert graph.compile_body().lines[1] == block
 
 
-def test_behavioral_callback_is_resolved_once_before_copying_graphs():
+def test_behavioral_callback_is_resolved_once_per_compilation():
     class Equation:
         def __init__(self):
             self.lock = threading.Lock()
@@ -118,18 +118,24 @@ def test_behavioral_callback_is_resolved_once_before_copying_graphs():
         def __call__(self, nodes):
             with self.lock:
                 self.calls += 1
+                load.value *= 2
                 return f"{self.calls}*V({nodes['out']})"
 
     graph = circuit()
+    load = graph.G.edges["out", "gnd", 0]["elements"][0]
     equation = Equation()
     source = BehavioralSource("b", equation, "V")
     graph.add_branch("copy", "gnd", [source, Resistor("r", 1)])
     body = pickle.loads(pickle.dumps(graph.compile_body()))
     assert equation.calls == 1
     assert source.equation is equation
-    assert "2*V(N_1)" in graph.compile_project("op", [".OP"]).netlist_content
+    next_deck = graph.compile_project("op", [".OP"]).netlist_content
+    assert "2*V(N_1)" in next_deck
+    assert "R_load N_1 0 2000" in next_deck
+    assert "R_load N_1 0 1000" in body.lines
     assert equation.calls == 2
     for snapshot in (body.original_graph, body.expanded_graph):
+        assert snapshot.edges["out", "gnd", 0]["elements"][0].value == 1000
         element = next(iter(snapshot.out_edges("copy", data=True)))[2]["elements"][0]
         assert element.equation == "1*V(N_1)"
     assert "1*V(N_1)" in body.to_project("op", [".OP"]).netlist_content

@@ -26,11 +26,14 @@ ValueLike = Union[str, int, float, Real]
 NodeRenderer = Callable[[Mapping[Hashable, str]], str]
 
 
-def _copy_graph(
-    graph: nx.MultiDiGraph, resolved: dict[int, object] | None = None,
-) -> nx.MultiDiGraph:
+def _copy_graph(graph: nx.MultiDiGraph) -> nx.MultiDiGraph:
     # Node keys are identities, while all associated data belongs to the snapshot.
-    memo = {**(resolved or {}), **{id(node): node for node in graph}}
+    memo = {id(node): node for node in graph}
+    # Renderers can own non-copyable resources. Compilation resolves them on the copy.
+    for _, _, data in graph.edges(data=True):
+        for element in data.get("elements", ()):
+            if isinstance(element, BehavioralSource) and callable(element.equation):
+                memo[id(element.equation)] = element.equation
     return deepcopy(graph, memo)
 
 

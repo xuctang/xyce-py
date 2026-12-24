@@ -10,8 +10,9 @@ import networkx as nx
 
 from ._validation import FrozenMapping, owned_items, validate_non_empty_string
 from .directives import (
-    MeasureDirective, OptionsDirective, PrintDirective,
-    _normalize_analysis_type, validate_directive_blocks, validate_directive_text,
+    MEASUREMENT_SUFFIXES, MeasureDirective, OptionsDirective, PrintDirective,
+    _normalize_analysis_type, measurement_family, measurement_prefix,
+    validate_directive_blocks, validate_directive_text,
 )
 from .models import BehavioralSource, NodeRenderer, _copy_graph
 from .outputs import OutputSpec, _AutoMeasurement, measurement_index, normalize_output_specs
@@ -20,16 +21,11 @@ if TYPE_CHECKING:
     from .netlists import XyceProject
 
 
-_MEASUREMENT_SUFFIXES = {"TRAN": "mt", "AC": "ma", "DC": "ms"}
-
-
 def _measurement_analysis(analysis_type: str) -> str:
     analysis = _normalize_analysis_type(analysis_type)
-    if analysis == "OP":
-        return "DC"
-    if analysis not in _MEASUREMENT_SUFFIXES:
+    if analysis != "OP" and analysis not in MEASUREMENT_SUFFIXES:
         raise ValueError("Graph measurement analysis_type must be TRAN, AC, DC, or OP.")
-    return analysis
+    return measurement_family(analysis)
 
 
 @dataclass(frozen=True)
@@ -43,15 +39,6 @@ class _GraphMeasurement:
     analysis_type: str
     name: str
     expression: NodeRenderer
-
-
-def _register_measurement(
-    seen: set[tuple[str, str]], item: MeasureDirective | _GraphMeasurement,
-) -> None:
-    key = (item.analysis_type, item.name.upper())
-    if key in seen:
-        raise ValueError(f"Duplicate {item.analysis_type} measurement name: {item.name!r}.")
-    seen.add(key)
 
 
 def _directive_text(item: object) -> str:
@@ -70,7 +57,7 @@ class _Declarations:
     measurements: frozenset[tuple[str, str]]
     prints: tuple[OutputSpec, ...]
     analysis: str | None
-    collect: bool
+    auto_prefix: str | None
 
 
 def _render_directives(
@@ -82,7 +69,7 @@ def _render_directives(
     measurements = set(body.measurements) if body else set()
     prints = list(body.prints) if body else []
     paths = {Path(spec.path) for spec in prints}
-    collect = False
+    auto_prefix = body.auto_prefix if body else None
     selected = analysis
     for item in items:
         if body is None and isinstance(item, str):
@@ -92,15 +79,16 @@ def _render_directives(
         if callable(item):
             item = item(mapping)
         if isinstance(item, (_GraphMeasurement, MeasureDirective)):
-            if item.analysis_type in _MEASUREMENT_SUFFIXES:
-                if analysis and item.analysis_type != analysis and body is None:
+            family = measurement_family(item.analysis_type)
+            if family in MEASUREMENT_SUFFIXES:
+                if analysis and family != analysis and body is None:
                     continue
-                if selected and item.analysis_type != selected:
+                if selected and family != selected:
                     raise ValueError("Select one measurement analysis with analysis_type.")
-                selected = item.analysis_type
-            _register_measurement(measurements, item)
+                selected = family
+            measurements.add((family, item.name.upper()))
             if isinstance(item, _GraphMeasurement):
-                collect = True
+                auto_prefix = measurement_prefix(item.analysis_type, item.name)
                 item = MeasureDirective(item.analysis_type, item.name, item.expression(mapping))
         elif isinstance(item, PrintDirective):
             spec = item.output_spec()
@@ -113,12 +101,12 @@ def _render_directives(
             options.append(item)
         lines.append(_directive_text(item))
     return _Declarations(
-        tuple(lines), tuple(options), frozenset(measurements), tuple(prints), selected, collect,
+        tuple(lines), tuple(options), frozenset(measurements), tuple(prints), selected, auto_prefix,
     )
 
 
 def _project_outputs(
-    explicit: Iterable[OutputSpec], prints: tuple[OutputSpec, ...], families: tuple[str, ...],
+    explicit: Iterable[OutputSpec], prints: tuple[OutputSpec, ...], auto_prefix: str | None,
 ) -> tuple[OutputSpec, ...]:
     specs = {spec.name: spec for spec in normalize_output_specs(explicit)}
     for writer in prints:
@@ -127,10 +115,11 @@ def _project_outputs(
             raise ValueError(f"Duplicate output spec name: {writer.name!r}.")
         specs[writer.name] = writer
     outputs = list(specs.values())
-    for prefix in families:
-        if not any(spec.kind == "text" and measurement_index(prefix, str(Path(spec.path))) is not None
-                   for spec in outputs):
-            outputs.append(_AutoMeasurement("measurements", prefix + "0", "text"))
+    if auto_prefix and not any(
+        spec.kind == "text" and measurement_index(auto_prefix, str(Path(spec.path))) is not None
+        for spec in outputs
+    ):
+        outputs.append(_AutoMeasurement("measurements", auto_prefix + "0", "text"))
     return tuple(outputs)
 
 
@@ -144,7 +133,7 @@ class _Deck:
     @property
     def measurement_analyses(self) -> tuple[str, ...]:
         """Return the selected graph measurement families for automatic collection."""
-        if self._declarations.collect and self._declarations.analysis is not None:
+        if self._declarations.auto_prefix and self._declarations.analysis is not None:
             return (self._declarations.analysis,)
         return ()
 
@@ -172,12 +161,11 @@ class _Deck:
         tail = _render_directives(items, self.user_to_spice_node, body.analysis, body)
         validate_directive_blocks(
             (*self.lines[1:], *tail.blocks), managed_options=(*body.options, *tail.options),
+            managed_measurements=tail.measurements,
         )
-        families = tuple(f"circuit.cir.{_MEASUREMENT_SUFFIXES[a]}" for a in self.measurement_analyses)
         return XyceProject(
             name, "\n".join((*self.lines, *tail.blocks, ".END")) + "\n",
-            output_specs=_project_outputs(output_specs, tail.prints, families),
-            _measurement_families=families,
+            output_specs=_project_outputs(output_specs, tail.prints, tail.auto_prefix),
         )
 
 
@@ -205,14 +193,17 @@ class _NetlistCompiler:
                 names[key] = f"N_{index}"
                 index += 1
         self.names = FrozenMapping(names)
-        self.declarations = _render_directives(directives, self.names, analysis)
+        self.directives = directives
+        self.analysis = analysis
 
     def compile_body(self, *, standalone: bool = True) -> NetlistBody:
-        resolved: dict[int, object] = {}
-        deck = self._render(resolved)
+        original = _copy_graph(self.graph)
+        deck = self._render(original)
         if standalone:
-            validate_directive_blocks(deck.lines[1:], managed_options=deck._declarations.options)
-        original = _copy_graph(self.graph, resolved)
+            validate_directive_blocks(
+                deck.lines[1:], managed_options=deck._declarations.options,
+                managed_measurements=deck._declarations.measurements,
+            )
         expanded = original.__class__()
         memo = {id(node): node for node in original}
         expanded.graph.update(deepcopy(original.graph, memo))
@@ -237,31 +228,29 @@ class _NetlistCompiler:
 
     def compile_project(self, name: str, directives: Iterable[object],
                         specs: Iterable[OutputSpec]) -> XyceProject:
-        return self._render(None).to_project(name, directives, specs)
+        return self._render(self.graph).to_project(name, directives, specs)
 
     def _series_node(self, a: Hashable, b: Hashable, key: Hashable, index: int) -> str:
         return f"_INT_{self.names[a]}_{self.names[b]}_{key}_step{index}"
 
-    def _render(self, resolved: dict[int, object] | None) -> _Deck:
-        declarations = self.declarations
+    def _render(self, graph: nx.MultiDiGraph) -> _Deck:
+        declarations = _render_directives(self.directives, self.names, self.analysis)
         lines = ["* Generated Circuit", *declarations.blocks]
-        for a, b, key, data in self.graph.edges(keys=True, data=True):
+        for a, b, key, data in graph.edges(keys=True, data=True):
             if data.get("is_device_link"):
                 continue
             start, right = self.names[a], self.names[b]
             elements = data["elements"]
             for i, element in enumerate(elements, 1):
                 if isinstance(element, BehavioralSource) and callable(element.equation):
-                    equation = validate_non_empty_string(element.equation(self.names), "equation")
-                    source = copy(element)
-                    source.equation = equation
-                    if resolved is not None:
-                        resolved[id(element)] = deepcopy(source)
-                    element = source
+                    renderer = element.equation
+                    if graph is self.graph:
+                        element = copy(element)
+                    element.equation = validate_non_empty_string(renderer(self.names), "equation")
                 end = right if i == len(elements) else self._series_node(a, b, key, i)
                 lines.append(element.to_spice(start, end))
                 start = end
-        for _, data in self.graph.nodes(data=True):
+        for _, data in graph.nodes(data=True):
             if data.get("is_device"):
                 terminals = [self.names[node] for node in data["ordered_nodes"]]
                 lines.append(data["device_obj"].to_spice(terminals))

@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 
 import pandas as pd
-from xyce_py import CircuitGraph, Resistor
+from xyce_py import CircuitGraph, PrintDirective, Resistor
 import pytest
 from pandas.testing import assert_frame_equal
 
@@ -24,6 +24,7 @@ def test_output_spec_csv_and_text_constructors_preserve_contract_fields():
     csv_spec = OutputSpec.csv("waveforms", "nested/output.csv", required=False)
     text_spec = OutputSpec.text("measurements", "measurements.txt")
 
+    assert PrintDirective("TRAN", ["V(1)"]).output_spec() == OutputSpec.csv("waveforms", "output.csv")
     assert csv_spec == OutputSpec("waveforms", "nested/output.csv", "csv", False)
     assert text_spec == OutputSpec("measurements", "measurements.txt", "text", True)
 
@@ -188,6 +189,9 @@ def test_automatic_measurements_discover_only_the_declared_numbered_family(tmp_p
     assert list(reports) == ["measurements[2]", "measurements[10]"]
     assert reports["measurements[2]"].text == "peak = 2"
     assert reports["measurements[10]"].spec.path == prefix + "10"
+    concrete = reports["measurements[10]"].spec
+    (tmp_path / (prefix + "12")).write_text("peak = 12")
+    assert list(collect_output_artifacts(tmp_path, [concrete])) == ["measurements[10]"]
     selected = collect_output_artifacts(tmp_path, [OutputSpec.text("only", prefix + "2")])
     assert list(selected) == ["only"]
     with pytest.raises(ValueError, match="Duplicate output spec name"):

@@ -4,6 +4,7 @@ from collections.abc import Iterable, Mapping
 from contextlib import ExitStack
 from copy import copy
 from dataclasses import dataclass, field
+import errno
 from pathlib import Path
 import shutil
 import tempfile
@@ -11,17 +12,17 @@ from types import MappingProxyType
 from typing import Any
 
 from ._validation import validate_non_empty_string as _validate_non_empty_string
-from .directives import ParameterDirective, has_top_level_end
+from .directives import ParameterDirective, project_measurement_prefixes
 from .engine import XyceProcessResult, XyceRunError, _resolve_xyce_executable, run_xyce, validate_timeout
 from .measurements import MeasurementResult, parse_measurements
 from .outputs import (
     OutputArtifact,
     OutputSpec,
     _AutoMeasurement,
-    _PrintOutput,
     collect_output_artifacts,
     measurement_files,
     normalize_output_specs,
+    select_output_specs,
     validate_relative_output_path,
 )
 
@@ -50,10 +51,19 @@ def _run_directory(base_out_dir: Path | str, run_name: str | None,
     return target, True
 
 
+def _remove_if_empty(directory: Path) -> None:
+    try:
+        directory.rmdir()
+    except OSError as exc:
+        if exc.errno not in (errno.ENOTEMPTY, errno.EEXIST):
+            raise
+
+
 def _write_input(
     netlist_path: Path, content: str, specs: tuple[OutputSpec, ...], reports: tuple[str, ...],
-) -> None:
+) -> tuple[tuple[OutputSpec, ...], list[Path]]:
     run_dir = netlist_path.parent
+    created = []
     paths = {netlist_path}
     writers = []
     for spec in specs:
@@ -62,7 +72,7 @@ def _write_input(
             raise ValueError("Output paths must not overwrite the input circuit.cir netlist.")
         if not path.resolve().is_relative_to(run_dir):
             raise ValueError(f"Run target escapes run directory: {path}")
-        if isinstance(spec, _PrintOutput):
+        if spec._role == "print":
             writers.append(path)
         paths.add(path)
     for path in paths:
@@ -87,7 +97,8 @@ def _write_input(
                     raise ValueError(f"Managed file cannot be a parent directory: {parent}")
                 for directory in reversed(missing):
                     directory.mkdir()
-                    rollback.callback(directory.rmdir)
+                    created.append(directory)
+                    rollback.callback(_remove_if_empty, directory)
             for path in outputs:
                 if path.is_dir():
                     raise ValueError(f"Managed file aliases a parent directory: {path}")
@@ -105,8 +116,10 @@ def _write_input(
                     if any(path.samefile(writer) for writer in writers):
                         raise ValueError(f"PRINT writer conflicts with automatic measurement: {path}")
                     raise FileExistsError(f"Measurement file already exists: {path}")
+            readers = select_output_specs(run_dir, specs)
             handle.write(content)
         rollback.pop_all()
+    return readers, created
 
 
 @dataclass(frozen=True)
@@ -150,7 +163,7 @@ class XyceProjectResult:
         """Parse a declared text output as Xyce measurements."""
         if output_name == "measurements" and output_name not in self.outputs:
             choices = [name for name, artifact in self.outputs.items()
-                       if isinstance(artifact.spec, _AutoMeasurement)]
+                       if artifact.spec._role == "report"]
             if len(choices) > 1:
                 raise ValueError(f"Multiple measurement reports. Choose an output: {', '.join(choices)}")
             if choices:
@@ -169,14 +182,15 @@ class XyceProject:
     netlist_content: str
     output_specs: tuple[OutputSpec, ...] = ()
     # Selecting reports to read never narrows the files Xyce may write.
-    _measurement_families: tuple[str, ...] = field(default=(), kw_only=True, repr=False)
+    _measurement_families: tuple[str, ...] = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
         name = _validate_non_empty_string(self.name, "name")
         content = _validate_non_empty_string(self.netlist_content, "netlist_content")
-        if not has_top_level_end(content):
-            raise ValueError("netlist_content must contain a top-level '.END' line.")
-        specs = normalize_output_specs(self.output_specs)
+        reports = set(project_measurement_prefixes(content))
+        specs = normalize_output_specs(self.output_specs, defer_aliases=True)
+        reports.update(spec.prefix for spec in specs if isinstance(spec, _AutoMeasurement))
+        object.__setattr__(self, "_measurement_families", tuple(sorted(reports)))
         object.__setattr__(self, "name", name)
         object.__setattr__(self, "netlist_content", content)
         object.__setattr__(self, "output_specs", specs)
@@ -219,8 +233,9 @@ class XyceProject:
     ) -> XyceProjectResult:
         """Run in an isolated directory, load declared outputs, then optionally clean.
 
-        Failed runs retain their files. Caller-owned directories are never removed;
-        cleanup there removes only the new netlist and declared output files.
+        Failed runs retain their files. Only private temporary directories are
+        removed recursively. Named runs retain undeclared files and remove
+        only empty directories they created. Caller directories are retained.
         """
         if run_name is not None:
             run_name = validate_relative_output_path(run_name, "run_name")
@@ -230,7 +245,9 @@ class XyceProject:
         executable = _resolve_xyce_executable(xyce_path)
         run_dir, owns_run_dir = _run_directory(base_out_dir, run_name, target_dir)
         netlist_path = run_dir / "circuit.cir"
-        _write_input(netlist_path, self.netlist_content, self.output_specs, self._measurement_families)
+        readers, created = _write_input(
+            netlist_path, self.netlist_content, self.output_specs, self._measurement_families,
+        )
         try:
             execution = run_xyce(
                 [netlist_path.name], xyce_path=executable, cwd=run_dir, timeout=timeout,
@@ -246,7 +263,7 @@ class XyceProject:
                 solve_time_sec=execution.elapsed_sec, command=execution.command,
             )
         try:
-            outputs = collect_output_artifacts(run_dir, self.output_specs)
+            outputs = collect_output_artifacts(run_dir, readers)
         except Exception as exc:
             raise XyceRunError(
                 f"Unable to load Xyce project outputs: {exc}",
@@ -256,10 +273,14 @@ class XyceProject:
             ) from exc
         result = XyceProjectResult(execution, outputs)
         if not keep_run_dir:
-            if owns_run_dir:
+            if owns_run_dir and run_name is None:
                 shutil.rmtree(run_dir)
             else:
                 netlist_path.unlink(missing_ok=True)
                 for path in {artifact.path for artifact in outputs.values() if artifact.exists}:
                     path.unlink(missing_ok=True)
+                if owns_run_dir:
+                    for directory in reversed(created):
+                        _remove_if_empty(directory)
+                    _remove_if_empty(run_dir)
         return result

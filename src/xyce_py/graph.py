@@ -10,12 +10,12 @@ import networkx as nx
 from ._validation import FrozenMapping, owned_items
 from ._validation import validate_non_empty_string as _validate_non_empty_string
 from .compiler import (
-    NetlistBody, _GraphMeasurement, _InternalNode, _MEASUREMENT_SUFFIXES, _NetlistCompiler,
-    _directive_text, _measurement_analysis, _register_measurement,
+    NetlistBody, _GraphMeasurement, _InternalNode, _NetlistCompiler,
+    _directive_text, _measurement_analysis,
 )
 from .directives import (
     DirectiveValue, MeasureDirective, OptionsDirective, ParameterDirective,
-    PrintDirective, _validate_spice_identifier,
+    PrintDirective, _validate_spice_identifier, measurement_family, MEASUREMENT_SUFFIXES,
 )
 from .models import CircuitElement, NTerminalDevice, NodeRenderer, SolveResult
 from .netlists import XyceProject
@@ -49,7 +49,8 @@ class CircuitGraph:
     """Build a circuit topology, compile it, and run it through XyceProject.
 
     Raw strings use native SPICE identifiers. A renderer receives the compilation's
-    read-only mapping from user node keys to SPICE identifiers.
+    read-only mapping from user node keys to SPICE identifiers. Renderers must
+    not modify graph topology during compilation.
     """
 
     def __init__(
@@ -63,8 +64,6 @@ class CircuitGraph:
         self.base_out_dir = Path(base_out_dir).resolve()
         self._options = _normalize_solver_params(solver_params)
         self._spice_directives: list[object] = []
-        self._measurement_names: set[tuple[str, str]] = set()
-        self._parameter_names: set[str] = set()
 
     @property
     def solver_params(self) -> Mapping[str, Mapping[str, str]]:
@@ -131,19 +130,14 @@ class CircuitGraph:
 
     def add_directive(self, directive: object) -> None:
         """Append native text, a to_spice object, or a node-mapping renderer."""
-        if isinstance(directive, ParameterDirective):
-            name = directive.name.upper()
-            if name in self._parameter_names:
-                raise ValueError(f"Duplicate top-level parameter name: {directive.name!r}.")
-            self._parameter_names.add(name)
-        elif isinstance(directive, (MeasureDirective, _GraphMeasurement)):
-            _register_measurement(self._measurement_names, directive)
-        elif not callable(directive) and not isinstance(directive, (PrintDirective, OptionsDirective)):
+        if not callable(directive) and not isinstance(
+            directive, (MeasureDirective, _GraphMeasurement, ParameterDirective, PrintDirective, OptionsDirective)
+        ):
             directive = _directive_text(directive)
         self._spice_directives.append(directive)
 
     def add_parameter(self, name: str, value: object) -> None:
-        """Append a parameter, rejecting duplicate top-level names."""
+        """Append a parameter. Compilation checks duplicates in the composed scope."""
         self.add_directive(ParameterDirective(name, cast(DirectiveValue, value)))
 
     def add_measurement(self, analysis_type: str, name: str, expression: NodeRenderer) -> None:
@@ -167,8 +161,10 @@ class CircuitGraph:
     def _compiler(self, analysis_type: str | None) -> _NetlistCompiler:
         self._validate_ground()
         if analysis_type is None:
-            kinds = {kind for kind, _ in self._measurement_names if kind in _MEASUREMENT_SUFFIXES}
-            if len(kinds) > 1:
+            # Reject an ambiguous selection before invoking any measurement renderer.
+            kinds = {measurement_family(item.analysis_type) for item in self._spice_directives
+                     if isinstance(item, (_GraphMeasurement, MeasureDirective))}
+            if len(kinds.intersection(MEASUREMENT_SUFFIXES)) > 1:
                 raise ValueError("Select one measurement analysis with analysis_type.")
         else:
             analysis_type = _measurement_analysis(analysis_type)
@@ -196,7 +192,7 @@ class CircuitGraph:
         analysis_type = analysis_cmd.split(maxsplit=1)[0].upper()
         if analysis_type not in {".OP", ".TRAN", ".AC", ".DC"}:
             raise ValueError("analysis_cmd must start with one of: .OP, .TRAN, .AC, .DC.")
-        print_type = "DC" if analysis_type == ".OP" else analysis_type[1:]
+        print_type = measurement_family(analysis_type[1:])
         body = self._compiler(print_type).compile_body(standalone=False)
         variables: Iterable[str]
         if print_vars is None:

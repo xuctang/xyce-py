@@ -3,10 +3,9 @@ from __future__ import annotations
 from collections.abc import Iterable, Iterator, Mapping
 from fractions import Fraction
 from math import isfinite
-from numbers import Integral
 from typing import Generic, TypeVar
 
-from pandas.api.types import is_float
+from pandas.api.types import is_float, is_integer
 
 K = TypeVar("K")
 V = TypeVar("V")
@@ -43,7 +42,7 @@ def format_spice_value(value: object, field_name: str) -> str:
     """Emit exact integers, binary64 literals or caller-owned SPICE expressions."""
     if isinstance(value, str):
         return validate_non_empty_string(value, field_name)
-    if isinstance(value, Integral) and not isinstance(value, bool):
+    if is_integer(value):
         return str(int(value))
     if isinstance(value, Fraction):
         if value.denominator == 1:

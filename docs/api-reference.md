@@ -42,7 +42,8 @@ Base for a two-terminal branch element.
 Build a circuit topology, compile it, and run it through XyceProject.
 
 Raw strings use native SPICE identifiers. A renderer receives the compilation's
-read-only mapping from user node keys to SPICE identifiers.
+read-only mapping from user node keys to SPICE identifiers. Renderers must
+not modify graph topology during compilation.
 
 - `CircuitGraph.add_branch(node_a, node_b, elements)`
   Own the sequence and keep its elements live until compilation.
@@ -57,7 +58,7 @@ Use MeasureDirective with add_directive for a native string expression.
 - `CircuitGraph.add_node(node_id, is_ground=False)`
   Add a user node, optionally assigning the unique ground reference.
 - `CircuitGraph.add_parameter(name, value)`
-  Append a parameter, rejecting duplicate top-level names.
+  Append a parameter. Compilation checks duplicates in the composed scope.
 - `CircuitGraph.compile_body(*, analysis_type=None)`
   Compile one graph snapshot. Select analysis_type for mixed measurements.
 - `CircuitGraph.compile_project(name, simulation_directives, output_specs=(), *, analysis_type=None)`
@@ -187,7 +188,7 @@ Declare a numeric waveform CSV or text file relative to the run directory.
 
 `ParameterDirective(name, value)`
 
-A native top-level parameter declaration.
+A native parameter declaration in the surrounding scope.
 
 - `ParameterDirective.to_spice()`
 
@@ -298,8 +299,10 @@ subcircuit-local .PARAM definitions retain Xyce's scope semantics.
 
 Solver failures become point outcomes; input, configuration and solver
 discovery errors propagate. Closing the iterator cancels queued work and
-waits for running points before returning. KeyboardInterrupt stops
-active solver process trees for this iteration.
+waits for running points before returning. A KeyboardInterrupt
+inside the generator stops its active solver trees. To propagate an
+interrupt from the consumer, call runs.throw(exc) on the suspended
+generator. This cancels active work and re-raises the interrupt.
 - `XyceParameterSweep.run(*, xyce_path=None, base_out_dir='_xyce_runs', run_name=None, keep_run_dirs=True, timeout=None, max_workers=1)`
   Collect ``iter_runs`` into an ordered result, preserving point errors.
 
@@ -333,8 +336,9 @@ must retain their original directory context.
 - `XyceProject.run(*, xyce_path=None, base_out_dir='_xyce_runs', run_name=None, target_dir=None, keep_run_dir=True, timeout=None)`
   Run in an isolated directory, load declared outputs, then optionally clean.
 
-Failed runs retain their files. Caller-owned directories are never removed;
-cleanup there removes only the new netlist and declared output files.
+Failed runs retain their files. Only private temporary directories are
+removed recursively. Named runs retain undeclared files and remove
+only empty directories they created. Caller directories are retained.
 
 ### `XyceProjectResult`
 
@@ -383,6 +387,8 @@ Index one report by unique name. Use parse_measurement_records for repeated even
 
 Read numeric Xyce waveforms, preserving repeated, differential and AC columns.
 
+Validation covers record structure and numeric types. Range and rounding
+follow pandas conversion, including possible overflow and underflow.
 Explicit NaN and infinity markers retain their numeric meanings. For
 arbitrary text columns use a text output and a suitable table reader.
 
