@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from pathlib import Path
 from types import MappingProxyType
 
 from ._validation import validate_non_empty_string as _validate_non_empty_string
@@ -10,11 +9,12 @@ from ._validation import validate_non_empty_string as _validate_non_empty_string
 
 @dataclass(frozen=True)
 class MeasurementResult:
+    """A named measurement with original text and optional numeric value."""
     name: str
     value_text: str
     value: float | None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         object.__setattr__(self, "name", _validate_non_empty_string(self.name, "name"))
         object.__setattr__(self, "value_text", _validate_non_empty_string(self.value_text, "value_text"))
         if self.value is not None and (isinstance(self.value, bool) or not isinstance(self.value, float)):
@@ -29,6 +29,7 @@ def _parse_measurement_value(value_text: str) -> float | None:
 
 
 def parse_measurements(measurement_text: str) -> Mapping[str, MeasurementResult]:
+    """Parse one name = value measurement report, preserving FAILED values."""
     if not isinstance(measurement_text, str):
         raise TypeError("measurement_text must be a string.")
 
@@ -52,7 +53,3 @@ def parse_measurements(measurement_text: str) -> Mapping[str, MeasurementResult]
         )
 
     return MappingProxyType(measurements)
-
-
-def read_measurements(path: Path | str) -> Mapping[str, MeasurementResult]:
-    return parse_measurements(Path(path).read_text(encoding="utf-8"))

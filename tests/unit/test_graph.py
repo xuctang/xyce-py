@@ -4,303 +4,148 @@ from enum import Enum
 
 import pytest
 
-from xyce_py.compiler import NetlistBody
-from xyce_py.features import XyceAnalysisSpec
-from xyce_py.graph import CircuitGraph, CircuitTopologyError
-from xyce_py.models import BJT, Resistor
-from xyce_py.netlists import XyceProject
-from xyce_py.outputs import OutputSpec
-
+from xyce_py import BJT, MOSFET, CircuitGraph, CircuitTopologyError, Resistor, VoltageSource
 
 pytestmark = pytest.mark.unit
 
 
-class ProbeNode(Enum):
-    INPUT = 1
-
-
-def test_add_node_accepts_hashable_non_string_identifiers():
-    circuit = CircuitGraph(xyce_path="Xyce")
-
-    circuit.add_node(1)
-    circuit.add_node(("tuple", 2))
-    circuit.add_node(ProbeNode.INPUT)
-
-    assert 1 in circuit.G
-    assert ("tuple", 2) in circuit.G
-    assert ProbeNode.INPUT in circuit.G
-
-
-def test_add_node_allows_literal_zero_without_ground_flag():
-    circuit = CircuitGraph(xyce_path="Xyce")
-
-    circuit.add_node("0")
-
-    assert "0" in circuit.G
-    assert "is_ground" not in circuit.G.nodes["0"]
-
-
-def test_add_node_allows_nonzero_ground_alias_when_marked_ground():
-    circuit = CircuitGraph(xyce_path="Xyce")
-
-    circuit.add_node("gnd", is_ground=True)
-
-    assert circuit.G.nodes["gnd"]["is_ground"] is True
-
-
-def test_add_node_rejects_unhashable_input():
-    circuit = CircuitGraph(xyce_path="Xyce")
-
-    with pytest.raises(TypeError, match="node_id must be hashable."):
-        circuit.add_node([])
-
-
-def test_add_node_rejects_reserved_internal_prefixes():
-    circuit = CircuitGraph(xyce_path="Xyce")
-
-    with pytest.raises(ValueError):
-        circuit.add_node("_DEV_user")
-
-    with pytest.raises(ValueError):
-        circuit.add_node("_INT_hidden")
-
-
-def test_add_node_rejects_second_distinct_ground():
-    circuit = CircuitGraph(xyce_path="Xyce")
-    circuit.add_node("gnd", is_ground=True)
-
-    with pytest.raises(ValueError, match="Only one ground node may be defined in the graph."):
-        circuit.add_node("0", is_ground=True)
-
-
-def test_add_branch_allows_self_loop():
-    circuit = CircuitGraph(xyce_path="Xyce")
-    circuit.add_node("n1")
-
-    circuit.add_branch("n1", "n1", [Resistor("r1", 1000)])
-
-    assert ("n1", "n1", 0) in list(circuit.G.edges(keys=True))
-
-
-def test_add_branch_allows_ground_to_ground_branch():
-    circuit = CircuitGraph(xyce_path="Xyce")
-    circuit.add_node("gnd", is_ground=True)
-
-    circuit.add_branch("gnd", "gnd", [Resistor("r1", 1000)])
-
-    assert ("gnd", "gnd", 0) in list(circuit.G.edges(keys=True))
-
-
-def test_add_branch_preserves_twenty_element_series_order():
-    circuit = CircuitGraph(xyce_path="Xyce")
-    elements = [Resistor(f"r{index}", index) for index in range(20)]
-
-    circuit.add_branch("n1", "n2", elements)
-
-    assert circuit.G.edges["n1", "n2", 0]["elements"] == elements
-
-
-def test_add_branch_allows_parallel_multi_element_edges_between_same_endpoints():
-    circuit = CircuitGraph(xyce_path="Xyce")
-
-    circuit.add_branch("n1", "n2", [Resistor("r1", 1000), Resistor("r2", 2000)])
-    circuit.add_branch("n1", "n2", [Resistor("r3", 3000), Resistor("r4", 4000)])
-
-    assert len(list(circuit.G.edges(keys=True))) == 2
-
-
-def test_add_branch_rejects_invalid_element_containers():
-    circuit = CircuitGraph(xyce_path="Xyce")
-
-    with pytest.raises(TypeError, match="elements must be provided as a list"):
-        circuit.add_branch("n1", "n2", (Resistor("r1", 1000),))
-
-    with pytest.raises(ValueError, match="elements must be a non-empty list"):
-        circuit.add_branch("n1", "n2", [])
-
-    with pytest.raises(TypeError, match="elements must contain only CircuitElement instances."):
-        circuit.add_branch("n1", "n2", [Resistor("r1", 1000), "bad"])
-
-
-def test_add_device_accepts_repeated_node_ids_when_arity_matches():
-    circuit = CircuitGraph(xyce_path="Xyce")
-
-    circuit.add_device(BJT("amp", "QMOD"), ["collector", "collector", "gnd"])
-
-    assert "_DEV_amp" in circuit.G
-    assert len(list(circuit.G.edges("_DEV_amp", keys=True))) == 3
-
-
-def test_add_device_rejects_invalid_inputs_and_collisions():
-    circuit = CircuitGraph(xyce_path="Xyce")
-
-    with pytest.raises(TypeError, match="device must be an NTerminalDevice instance."):
-        circuit.add_device(Resistor("r1", 1000), ["n1", "n2"])
-
-    with pytest.raises(TypeError, match="nodes must be provided as a list of node identifiers."):
-        circuit.add_device(BJT("amp", "QMOD"), ("c", "b", "e"))
-
-    with pytest.raises(ValueError, match="nodes must contain exactly 3 node identifiers."):
-        circuit.add_device(BJT("amp", "QMOD"), ["c", "b"])
-
-    circuit.add_device(BJT("amp", "QMOD"), ["c", "b", "e"])
-    with pytest.raises(ValueError, match="Device node '_DEV_amp' already exists in the graph."):
-        circuit.add_device(BJT("amp", "QMOD"), ["x", "y", "z"])
-
-
-def test_add_model_and_options_reject_invalid_directives():
-    circuit = CircuitGraph(xyce_path="Xyce")
-
-    with pytest.raises(ValueError, match="model_string must start with '.MODEL'."):
-        circuit.add_model(".OPTIONS DEVICE GMIN=1e-8")
-
-    with pytest.raises(ValueError, match="options_string must start with '.OPTIONS'."):
-        circuit.add_options(".MODEL DFAST D")
-
-
-def test_validate_topology_accepts_ground_plus_device_links_only():
-    circuit = CircuitGraph(xyce_path="Xyce")
-    circuit.add_node("gnd", is_ground=True)
-    circuit.add_device(BJT("amp", "QMOD"), ["collector", "base", "gnd"])
-
-    circuit._validate_topology()
-
-
-def test_validate_topology_rejects_empty_graph():
-    circuit = CircuitGraph(xyce_path="Xyce")
-
-    with pytest.raises(CircuitTopologyError, match="Circuit has no ground reference."):
-        circuit._validate_topology()
-
-
-def test_validate_topology_rejects_multiple_ground_nodes():
-    circuit = CircuitGraph(xyce_path="Xyce")
-    circuit.add_node("gnd", is_ground=True)
-    circuit.add_node("alias")
-    circuit.G.nodes["alias"]["is_ground"] = True
-
-    with pytest.raises(CircuitTopologyError, match="Circuit has multiple ground references."):
-        circuit._validate_topology()
-
-
-def test_validate_topology_rejects_ground_plus_isolated_user_node():
-    circuit = CircuitGraph(xyce_path="Xyce")
-    circuit.add_node("gnd", is_ground=True)
-    circuit.add_node("floating")
-
-    with pytest.raises(CircuitTopologyError, match="Floating subgraph detected with no path to ground."):
-        circuit._validate_topology()
-
-
-def test_find_ground_node_returns_none_and_ground_node():
-    circuit = CircuitGraph(xyce_path="Xyce")
-    assert circuit._find_ground_node() is None
-
-    circuit.add_node("gnd", is_ground=True)
-
-    assert circuit._find_ground_node() == "gnd"
-
-
-def test_add_subcircuit_strips_outer_whitespace_before_validation():
-    circuit = CircuitGraph(xyce_path="Xyce")
-
-    circuit.add_subcircuit("  .SUBCKT BUF IN OUT\nR1 OUT IN 1k\n.ENDS  ")
-
-    assert circuit.spice_directives == [".SUBCKT BUF IN OUT\nR1 OUT IN 1k\n.ENDS"]
-
-
-def test_add_subcircuit_rejects_invalid_directives():
-    circuit = CircuitGraph(xyce_path="Xyce")
-
-    with pytest.raises(ValueError, match="subckt_string must start with '.SUBCKT'."):
-        circuit.add_subcircuit("R1 OUT IN 1k\n.ENDS")
-
-    with pytest.raises(ValueError, match="subckt_string must end with '.ENDS'."):
-        circuit.add_subcircuit(".SUBCKT BUF IN OUT\nR1 OUT IN 1k")
-
-
-def test_compile_body_returns_compiler_body_with_node_mappings(build_voltage_divider):
-    circuit = build_voltage_divider()
-
-    body = circuit.compile_body()
-
-    assert isinstance(body, NetlistBody)
+def test_nodes_can_be_enum_integer_string_and_existing_ground():
+    class Node(Enum):
+        OUT = "out"
+    graph = CircuitGraph()
+    graph.add_node("gnd")
+    graph.add_node("gnd", is_ground=True)
+    graph.add_node("gnd", is_ground=True)
+    for index, node in enumerate([Node.OUT, 1, "1"]):
+        graph.add_branch(node, "gnd", [Resistor(f"r{index}", 1)])
+    body = graph.compile_body()
+    assert set(body.user_to_spice_node) == {"gnd", Node.OUT, 1, "1"}
     assert body.user_to_spice_node["gnd"] == "0"
-    assert body.user_to_spice_node["vin"] == "N_1"
-    assert body.user_to_spice_node["vout"] == "N_2"
-    assert ".END" not in body.lines
 
 
-def test_compile_project_builds_raw_project_for_advanced_directives(build_voltage_divider):
-    circuit = build_voltage_divider()
-    body = circuit.compile_body()
-
-    project = circuit.compile_project(
-        "noise-project",
-        [
-            f".NOISE V({body.user_to_spice_node['vout']}) V_src DEC 10 1 1e6",
-            ".PRINT NOISE FORMAT=CSV FILE=noise.csv ONOISE INOISE",
-        ],
-        output_specs=[OutputSpec.csv("noise", "noise.csv")],
-    )
-
-    assert isinstance(project, XyceProject)
-    assert ".NOISE V(N_2) V_src DEC 10 1 1e6" in project.netlist_content
-    assert ".PRINT NOISE FORMAT=CSV FILE=noise.csv ONOISE INOISE" in project.netlist_content
-    assert project.netlist_content.count(".END") == 1
-    assert project.netlist_content.endswith(".END\n")
-    assert project.output_specs == (OutputSpec.csv("noise", "noise.csv"),)
+@pytest.mark.parametrize("bad_node", [[], {}, "_DEV_user", "_INT_user"])
+def test_reserved_and_unhashable_nodes_are_rejected_before_changes(bad_node):
+    graph = CircuitGraph()
+    for operation in [
+        lambda: graph.add_node(bad_node),
+        lambda: graph.add_branch("new", bad_node, [Resistor("r", 1)]),
+        lambda: graph.add_device(BJT("q", "QMOD"), ["new", bad_node, "gnd"]),
+    ]:
+        with pytest.raises((TypeError, ValueError)):
+            operation()
+        assert len(graph.G) == 0
 
 
-def test_compile_project_accepts_spec_objects_with_to_spice(build_voltage_divider):
-    circuit = build_voltage_divider()
-    body = circuit.compile_body()
-
-    project = circuit.compile_project(
-        "hb-project",
-        [
-            XyceAnalysisSpec(".HB", ["1e9"]),
-            XyceAnalysisSpec(
-                ".PRINT",
-                ["HB_FD", "FORMAT=CSV", "FILE=hb.csv", f"V({body.user_to_spice_node['vout']})"],
-            ),
-        ],
-        output_specs=[OutputSpec.csv("hb", "hb.csv")],
-    )
-
-    assert ".HB 1e9" in project.netlist_content
-    assert ".PRINT HB_FD FORMAT=CSV FILE=hb.csv V(N_2)" in project.netlist_content
-    assert project.netlist_content.endswith(".END\n")
+@pytest.mark.parametrize("elements", ["R", None, [], [object()], [Resistor("r", 1), object()]])
+def test_invalid_branches_are_atomic(elements):
+    graph = CircuitGraph()
+    with pytest.raises((TypeError, ValueError)):
+        graph.add_branch("a", "b", elements)
+    assert not graph.G
 
 
-@pytest.mark.parametrize(
-    ("simulation_directives", "error_type", "message"),
-    [
-        (".OP", TypeError, "simulation_directives must be a non-empty iterable"),
-        ([], ValueError, "simulation_directives must be a non-empty iterable"),
-        ([".OP", ""], ValueError, "simulation_directives item must be a non-empty string"),
-        ([".OP", ".END"], ValueError, "must not include '.END'"),
-        ([".OP", "* comment\n.END"], ValueError, "must not include '.END'"),
-        ([".OP", object()], TypeError, "strings or objects with to_spice"),
-        (
-            [".OP", type("BadDirective", (), {"to_spice": lambda self: ".END"})()],
-            ValueError,
-            "must not include '.END'",
-        ),
-        (
-            [".OP", type("BadReturn", (), {"to_spice": lambda self: 3})()],
-            TypeError,
-            "simulation_directives item must be a string",
-        ),
-    ],
-)
-def test_compile_project_rejects_invalid_simulation_directives(
-    build_voltage_divider,
-    simulation_directives,
-    error_type,
-    message,
-):
-    circuit = build_voltage_divider()
+def test_series_sequence_is_copied_and_live_element_values_remain_editable():
+    graph = CircuitGraph()
+    source = VoltageSource("src", 2)
+    elements = [source]
+    graph.add_node("gnd", is_ground=True)
+    graph.add_branch("out", "gnd", iter(elements))
+    elements.clear()
+    first = graph.compile_body()
+    source.dc_value = 8
+    assert first.lines[-1] == "V_src N_1 0 DC 2"
+    assert graph.compile_body().lines[-1] == "V_src N_1 0 DC 8"
 
-    with pytest.raises(error_type, match=message):
-        circuit.compile_project("bad-project", simulation_directives)
+
+def test_self_ground_and_parallel_branches_are_supported():
+    graph = CircuitGraph()
+    graph.add_node("gnd", is_ground=True)
+    graph.add_branch("gnd", "gnd", [Resistor("ground", 1)])
+    graph.add_branch("out", "out", [Resistor("self", 1)])
+    graph.add_branch("out", "gnd", [Resistor("a", 1), Resistor("b", 2)])
+    graph.add_branch("out", "gnd", [Resistor("c", 3)])
+    assert len(graph.G.edges) == 4
+    assert len(graph.compile_body().expanded_graph.edges) == 5
+
+
+@pytest.mark.parametrize("nodes", [[], ["c", "b"], ["c", "b", "gnd", "extra"], "abc"])
+def test_device_terminal_arity_is_validated_atomically(nodes):
+    graph = CircuitGraph()
+    with pytest.raises((TypeError, ValueError)):
+        graph.add_device(BJT("q", "QMOD"), nodes)
+    assert not graph.G
+
+
+def test_devices_own_ordered_terminals_and_preserve_repeated_terminals():
+    graph = CircuitGraph()
+    nodes = ["gnd", "out", "gnd"]
+    graph.add_node("gnd", is_ground=True)
+    device = BJT("q", "QMOD")
+    graph.add_device(device, iter(nodes))
+    nodes[0] = "changed"
+    device.model_name = "changed"
+    assert graph.G.nodes["_DEV_q"]["ordered_nodes"] == ["gnd", "out", "gnd"]
+    assert graph.compile_body().lines[-1] == "Q_q 0 N_1 0 QMOD"
+    assert len(list(graph.G.edges("_DEV_q"))) == 3
+    with pytest.raises(ValueError, match="already exists"):
+        graph.add_device(BJT("q", "QMOD"), ["x", "y", "z"])
+    assert "x" not in graph.G
+
+
+def test_mosfet_device_only_circuit_is_connected_through_device_links():
+    graph = CircuitGraph()
+    graph.add_node("gnd", is_ground=True)
+    graph.add_device(MOSFET("m", "NMOS"), ["d", "g", "s", "gnd"])
+    assert graph.compile_body().lines[-1] == "M_m N_1 N_2 N_3 0 NMOS"
+    assert all(data["is_device_link"] for _, _, data in graph.G.edges(data=True))
+
+
+@pytest.mark.parametrize("state", ["empty", "floating", "multiple"])
+def test_topology_rejects_absent_ground_floating_and_multiple_ground(state):
+    graph = CircuitGraph()
+    if state != "empty":
+        graph.add_node("gnd", is_ground=True)
+        graph.add_node("floating")
+        if state == "multiple":
+            graph.G.nodes["floating"]["is_ground"] = True
+    with pytest.raises(CircuitTopologyError):
+        graph.compile_body()
+
+
+def test_direction_reversed_paths_are_connected():
+    graph = CircuitGraph()
+    graph.add_node("gnd", is_ground=True)
+    graph.add_branch("gnd", "input", [VoltageSource("src", 1)])
+    graph.add_branch("out", "input", [Resistor("r", 1)])
+    graph.compile_body()
+
+
+@pytest.mark.parametrize("bad_params", [[("NONLIN", {"RELTOL": 1})], {"RELTOL": 1}, {"NONLIN": {}}, {"NONLIN": {"": 1}}, {"NONLIN": {"RELTOL": True}}])
+def test_invalid_solver_option_shapes_are_rejected(bad_params):
+    with pytest.raises((TypeError, ValueError)):
+        CircuitGraph(solver_params=bad_params)
+
+
+def test_duplicate_option_packages_are_case_insensitive():
+    with pytest.raises(ValueError, match="Duplicate"):
+        CircuitGraph(solver_params={"nonlin": {"RELTOL": 1}, "NONLIN": {"ABSTOL": 2}})
+
+
+def test_measurement_renderer_preserves_native_text_and_validates_names():
+    graph = CircuitGraph()
+    graph.add_node("gnd", is_ground=True)
+    graph.add_branch("out", "gnd", [Resistor("r", 1)])
+    with pytest.raises(ValueError):
+        graph.add_measurement(".TRAN", "peak", lambda n: "MAX V(1)")
+    with pytest.raises(TypeError, match="renderer"):
+        graph.add_measurement("TRAN", "peak", "MAX V(out)")
+    graph.add_measurement("TRAN", "peak", lambda n: f"MAX V({n['out']})")
+    assert ".MEASURE TRAN peak MAX V(N_1)" in graph.compile_body().lines
+
+
+def test_two_point_ground_conflict_is_atomic():
+    graph = CircuitGraph()
+    graph.add_node("gnd", is_ground=True)
+    with pytest.raises(ValueError):
+        graph.add_node("other", is_ground=True)
+    assert set(graph.G) == {"gnd"}

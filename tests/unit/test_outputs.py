@@ -73,12 +73,21 @@ def test_normalize_output_specs_rejects_non_specs_and_duplicate_names():
         )
 
 
-def test_read_csv_output_returns_empty_dataframe_for_missing_and_empty_files(tmp_path):
-    assert read_csv_output(tmp_path / "missing.csv").empty
+@pytest.mark.parametrize("data", ["", "A,B\n", "A,B\n1,2,3\n", "A,B\n1,2\n3\n",
+                                  "A,B\n1,\n", "V(a,b\n1\n"])
+def test_incomplete_csv_never_becomes_a_waveform(tmp_path, data):
+    path = tmp_path / "output.csv"
+    path.write_text(data)
+    with pytest.raises(ValueError):
+        read_csv_output(path)
 
-    empty_csv = tmp_path / "empty.csv"
-    empty_csv.write_text("")
-    assert read_csv_output(empty_csv).empty
+
+def test_nested_differential_and_quoted_headers(tmp_path):
+    path = tmp_path / "output.csv"
+    path.write_text('TIME,Re(V(A,B)),Im(V(A,B)),"V(X,Y)",V(A),V(A)\n0,1,2,3,4,5\n')
+    df = read_csv_output(path)
+    assert list(df) == ["TIME", "Re(V(A,B))", "Im(V(A,B))", "V(X,Y)", "V(A)", "V(A).1"]
+    assert list(df.iloc[0]) == [0, 1, 2, 3, 4, 5]
 
 
 def test_load_output_artifact_reads_csv_and_text_outputs(tmp_path):
@@ -116,14 +125,11 @@ def test_load_output_artifact_records_missing_optional_output(tmp_path):
     )
 
 
-def test_collect_output_artifacts_returns_read_only_mapping(tmp_path):
+def test_aliases_share_one_table(tmp_path):
     (tmp_path / "output.csv").write_text("TIME,V(1)\n0.0,5.0\n")
-    artifacts = collect_output_artifacts(tmp_path, [OutputSpec.csv("waveforms", "output.csv")])
-
-    with pytest.raises(TypeError):
-        artifacts["other"] = artifacts["waveforms"]
-
-    assert artifacts["waveforms"].exists is True
+    specs = [OutputSpec.csv(key, "output.csv") for key in ("a", "b")]
+    artifacts = collect_output_artifacts(tmp_path, specs)
+    assert artifacts["a"].frame is artifacts["b"].frame
 
 
 def test_load_output_artifact_propagates_csv_parser_errors(tmp_path):

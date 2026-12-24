@@ -1,192 +1,86 @@
 name: CI
-
 on:
+  workflow_call:
+  workflow_dispatch:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, v2]
+
+permissions:
+  contents: read
 
 jobs:
-  static-analysis:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check out source
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Install quality dependencies
-        run: python -m pip install --upgrade pip && python -m pip install -e '.[quality]'
-
-      - name: Run mypy
-        run: python -m mypy src/xyce_py
-
-      - name: Run ruff
-        run: python -m ruff check src tests
-
-  unit:
-    name: unit (${{ matrix.os }}, py${{ matrix.python-version }})
-    runs-on: ${{ matrix.os }}
+  python:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
+        os: [ubuntu-latest]
+        python: ["3.11", "3.12", "3.13", "3.14", "3.15"]
+        include:
+          - {os: windows-latest, python: "3.12"}
+          - {os: macos-latest, python: "3.12"}
+    runs-on: ${{ matrix.os }}
     steps:
-      - name: Check out source
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
-          python-version: ${{ matrix.python-version }}
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install ".[test]"
+      - run: python -m pytest -q tests/unit tests/property
 
-      - name: Install test dependencies
-        run: python -m pip install --upgrade pip && python -m pip install -e '.[test]'
-
-      - name: Run unit suite
-        run: pytest tests/unit -m "unit" --cov=xyce_py --cov-report=xml --cov-fail-under=95
-
-  unit-lower-bounds:
+  quality:
     runs-on: ubuntu-latest
     steps:
-      - name: Check out source
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
-          python-version: "3.10"
+          python-version: "3.11"
+      - run: python -m pip install -c constraints/runtime-min.txt ".[test]"
+      - run: python -m pytest -q tests/unit
+      - run: python -m pip install --upgrade ".[quality]"
+      - run: python -m ruff check src tests
+      - run: python -m mypy src/xyce_py
 
-      - name: Install minimum runtime dependencies
+  distributions:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install build twine
+      - run: python -m build
+      - run: python -m twine check dist/*
+      - name: Check source installation
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install -c constraints/runtime-min.txt -e '.[test]'
-
-      - name: Run unit suite against lower bounds
-        run: pytest tests/unit -m "unit"
-
-  property:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check out source
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+          python -m venv "$RUNNER_TEMP/sdist"
+          "$RUNNER_TEMP/sdist/bin/python" -m pip install dist/*.tar.gz pytest
+          "$RUNNER_TEMP/sdist/bin/python" -m pytest -q -m packaging tests/packaging
+      - uses: actions/upload-artifact@v4
         with:
-          python-version: "3.11"
-
-      - name: Install test dependencies
-        run: python -m pip install --upgrade pip && python -m pip install -e '.[test]'
-
-      - name: Run property suite
-        run: pytest tests/property -m "property"
-
-  build-distributions:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check out source
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Install build tooling
-        run: python -m pip install --upgrade pip && python -m pip install build twine
-
-      - name: Build distributions
-        run: python -m build
-
-      - name: Validate package metadata
-        run: python -m twine check dist/*
-
-      - name: Upload distributions
-        uses: actions/upload-artifact@v4
-        with:
-          name: python-package-distributions
+          name: distributions
           path: dist/*
+          if-no-files-found: error
 
-  packaging-smoke:
-    name: packaging smoke (${{ matrix.os }}, py${{ matrix.python-version }})
-    needs: build-distributions
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - name: Check out source
-        uses: actions/checkout@v4
-
-      - name: Download distributions
-        uses: actions/download-artifact@v4
-        with:
-          name: python-package-distributions
-          path: dist
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python-version }}
-
-      - name: Set virtualenv Python path
-        run: |
-          if [[ "$RUNNER_OS" == "Windows" ]]; then
-            echo "VENV_PY=.pkg-venv/Scripts/python.exe" >> "$GITHUB_ENV"
-          else
-            echo "VENV_PY=.pkg-venv/bin/python" >> "$GITHUB_ENV"
-          fi
-
-      - name: Install built wheel into a fresh virtualenv
-        run: |
-          python -m venv .pkg-venv
-          "$VENV_PY" -m pip install --upgrade pip
-          "$VENV_PY" -m pip install "$(python tools/release_helpers.py wheel-path --dist-dir dist)" pytest
-
-      - name: Run packaging smoke tests
-        run: |
-          "$VENV_PY" -m pytest tests/packaging -m packaging
-
-  sdist-smoke:
-    name: sdist smoke (py${{ matrix.python-version }})
-    needs: build-distributions
+  simulation:
+    needs: distributions
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ["3.10", "3.13"]
-    defaults:
-      run:
-        shell: bash
     steps:
-      - name: Check out source
-        uses: actions/checkout@v4
-
-      - name: Download distributions
-        uses: actions/download-artifact@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
-          name: python-package-distributions
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: distributions
           path: dist
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python-version }}
-
-      - name: Install built sdist into a fresh virtualenv
+      - uses: cachix/install-nix-action@v31
+      - name: Install Xyce
         run: |
-          python -m venv .pkg-venv
-          ./.pkg-venv/bin/python -m pip install --upgrade pip
-          ./.pkg-venv/bin/python -m pip install "$(python tools/release_helpers.py sdist-path --dist-dir dist)" pytest
-
-      - name: Run packaging smoke tests
-        run: ./.pkg-venv/bin/python -m pytest tests/packaging -m packaging
+          prefix=$(nix build --no-link --print-out-paths github:NixOS/nixpkgs/nixos-unstable#xyce)
+          echo "$prefix/bin" >> "$GITHUB_PATH"
+      - run: which Xyce && Xyce -v
+      - run: python -m pip install dist/*.whl pytest
+      - run: python -m pytest -q -m "packaging or xyce" tests/packaging tests/integration
+      - run: python -m pip install nbconvert ipykernel
+      - run: jupyter nbconvert --execute --to notebook --output-dir="$RUNNER_TEMP" examples/*.ipynb

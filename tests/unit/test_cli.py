@@ -8,9 +8,7 @@ import pandas as pd
 import pytest
 
 import xyce_py.cli as cli
-from xyce_py.engine import XyceExecutionResult, XyceRunError
-from xyce_py.netlists import XyceProjectResult
-from xyce_py.outputs import OutputArtifact, OutputSpec
+from xyce_py import XyceProcessResult, XyceRunError, XyceProjectResult, OutputArtifact, OutputSpec
 
 
 pytestmark = pytest.mark.unit
@@ -38,13 +36,13 @@ def _fake_result(tmp_path: Path) -> XyceProjectResult:
         exists=True,
         frame=pd.DataFrame({"TIME": [0.0], "V(1)": [1.0]}),
     )
-    execution = XyceExecutionResult(
-        run_dir=tmp_path / "run",
-        netlist_path=tmp_path / "run" / "circuit.cir",
+    execution = XyceProcessResult(
+        command=("Xyce", "circuit.cir"),
+        cwd=tmp_path / "run",
+        returncode=0,
         stdout="xyce stdout",
         stderr="xyce stderr",
-        waveforms=pd.DataFrame({"TIME": [0.0]}),
-        solve_time_sec=0.25,
+        elapsed_sec=0.25,
     )
     return XyceProjectResult(execution=execution, outputs={"waveforms": output_artifact})
 
@@ -147,6 +145,13 @@ def test_cli_run_returns_xyce_error_code_and_writes_error(monkeypatch, tmp_path,
     assert exit_code == 7
     assert "solver failed" in captured.err
     assert captured.out == ""
+
+
+def test_cli_output_parse_failure_returns_failure_even_when_solver_exited_zero(monkeypatch, tmp_path, capsys):
+    fake_project = _FakeProject("case", error=XyceRunError("invalid CSV", returncode=0))
+    monkeypatch.setattr(cli.XyceProject, "from_file", staticmethod(lambda *args, **kwargs: fake_project))
+    assert cli.main(["run", str(tmp_path / "case.cir")]) == 1
+    assert "invalid CSV" in capsys.readouterr().err
 
 
 def test_cli_output_summary_includes_text_character_count(tmp_path):

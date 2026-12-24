@@ -8,11 +8,8 @@ include SECURITY.md
 graft constraints
 graft docs
 graft examples
-graft security
 graft tests
 
-include tools/*.py
-recursive-include tools/cleanroom Dockerfile *.sh
 
 prune .github
 prune .hypothesis

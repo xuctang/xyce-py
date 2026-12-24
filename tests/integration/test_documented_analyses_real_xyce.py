@@ -12,7 +12,7 @@ pytestmark = pytest.mark.xyce
 
 
 def _documented_analysis_specs():
-    document = Path(__file__).resolve().parents[2] / "docs/configurable-features.md"
+    document = Path(__file__).resolve().parents[2] / "docs/migration.md"
     section = document.read_text(encoding="utf-8").split("## Analysis directives\n", 1)[1]
     snippet = re.search(r"```python\n(.*?)```", section, flags=re.DOTALL)
     assert snippet is not None
@@ -28,8 +28,8 @@ def test_documented_hb_directives_run_periodic_divider(tmp_path, xyce_path_or_sk
         "V1 in 0 SIN(0 1 1e9)",
         "R1 in out 1000",
         "R2 out 0 1000",
-        specs["hb"].to_spice(),
-        specs["hb_options"].to_spice(),
+        specs["hb"],
+        specs["hb_options"],
         ".PRINT HB_FD FORMAT=CSV FILE=hb.csv V(in) V(out)",
         ".END",
     ]), (OutputSpec.csv("harmonics", "hb.csv"),))
@@ -54,7 +54,7 @@ def test_documented_step_directive_runs_every_divider_value(tmp_path, xyce_path_
         "R1 in out {RLOAD}",
         "R2 out 0 1000",
         ".OP",
-        specs["step"].to_spice(),
+        specs["step"],
         ".PRINT DC FORMAT=CSV FILE=step.csv V(out) {RLOAD}",
         ".END",
     ]), (OutputSpec.csv("steps", "step.csv"),))

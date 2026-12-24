@@ -2,37 +2,16 @@
 
 All notable public changes to `xyce-py` are documented here.
 
-## Unreleased
+## 2.0.0 (unreleased)
 
-### Fixed
+See [Migrating from 1.x](docs/migration.md) for API replacements and numerical settings.
 
-- Translate measurement node references in one pass to prevent user/generated
-  node name collisions from changing the measured node.
-- Use independent default run directories for raw projects and sweep points.
-  Explicit `run_name` and `target_dir` retain their exact destination; an existing
-  input netlist or declared output now raises `FileExistsError` before execution.
-  Use a fresh destination for a repeated retained run. Cleanup preserves existing
-  caller-owned directories and their unrelated files.
-- Prepare parent directories for every declared output, including auxiliary CSV
-  and text artifacts.
-- Stop injecting `GMIN=1e-8` into graph-generated netlists. Unset options now use
-  native Xyce defaults. To reproduce the former setting, pass
-  `solver_params={"DEVICE": {"GMIN": "1e-8"}}` explicitly. Low-current device
-  results can change because GMIN is a conductance in siemens.
-- Translate AC real/imaginary voltage column names and project complete pairs as
-  Python complex node voltages without altering canonical waveform data.
-- Restrict sweep `.PARAM` conflicts to top-level logical statements, respecting
-  subcircuit scopes, continuations, and comments in the supplied netlist text.
-- Validate complete `string.Template` identifiers and distinguish literal dollar
-  escapes from required terminal placeholders.
-- Correct HB and STEP documentation syntax and execute those snippets in real
-  Xyce tests. Clarify the difference between emission support and tested behavior.
-
-### Tested
-
-- Analytic resistor-mesh/KCL, finite-rise RC transient, excited AC transfer,
-  low-current diode parity, and eleven-terminal connectivity regressions.
-- Repeated-run output ownership across projects, CLI, grid sweeps, and Monte Carlo.
+- Bind graph references explicitly and project results onto independent graph snapshots. Replace inplace updates with solved_graph.
+- Use run_xyce for caller-managed decks. Projects and simulations collect named outputs before cleanup and preserve diagnostics on failure. Repeated runs use unique directories. Existing declared targets raise FileExistsError.
+- Parse differential and AC voltage headers, check waveform widths and share each loaded CSV across aliases.
+- Leave GMIN to Xyce unless supplied by the model. To reproduce the previous graph setting, pass solver_params={"DEVICE": {"GMIN": "1e-8"}} explicitly.
+- Stream or collect independent parameter mappings with optional bounded concurrency. Supply sampled points from the caller.
+- Consolidate feature builders, preprocessing adapters and legacy signatures. Python 3.11 or newer is required.
 
 ## 1.0.1 - 2026-07-07
 

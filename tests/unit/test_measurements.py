@@ -4,7 +4,7 @@ from types import MappingProxyType
 
 import pytest
 
-from xyce_py.measurements import MeasurementResult, parse_measurements, read_measurements
+from xyce_py.measurements import MeasurementResult, parse_measurements
 
 
 pytestmark = pytest.mark.unit
@@ -56,12 +56,3 @@ def test_parse_measurements_rejects_non_string_input():
 def test_measurement_result_rejects_non_float_numeric_value():
     with pytest.raises(TypeError, match="value must be a float or None"):
         MeasurementResult("MAX_OUT", "1", 1)
-
-
-def test_read_measurements_reads_measurement_file(tmp_path):
-    measurement_path = tmp_path / "circuit.cir.mt0"
-    measurement_path.write_text("GAIN = 5.000000e-01\n")
-
-    measurements = read_measurements(measurement_path)
-
-    assert measurements["GAIN"].value == 0.5

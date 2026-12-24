@@ -40,12 +40,11 @@ def test_measurement_preserves_node_identity_when_generated_names_collide(tmp_pa
     graph.add_branch("vin", "gnd", [VoltageSource("src", 10)])
     graph.add_branch("vin", "N_1", [Resistor("top", 1000)])
     graph.add_branch("N_1", "gnd", [Resistor("bottom", 1000)])
-    graph.add_measurement("TRAN", "input", "MAX V(vin)")
-    graph.add_measurement("TRAN", "output", "MAX V(N_1)")
+    graph.add_measurement("TRAN", "input", lambda n: f"MAX V({n['vin']})")
+    graph.add_measurement("TRAN", "output", lambda n: f"MAX V({n['N_1']})")
 
     result = graph.simulate_transient(
         "1u", "2u", keep_run_dir=True,
-        output_specs=[OutputSpec.text("measurements", "circuit.cir.mt0")],
     )
 
     assert result.measurements()["INPUT"].value == pytest.approx(10)

@@ -1,286 +1,199 @@
 from __future__ import annotations
 
-import pandas as pd
+import os
+import pickle
+import sys
+
 import pytest
 
-import xyce_py.graph as graph_module
-from xyce_py.graph import CircuitGraph
-from xyce_py.models import VoltageSource
-
+from xyce_py import (
+    BehavioralSource, CircuitGraph, OutputSpec, Resistor, VoltageSource, XyceRunError,
+)
 
 pytestmark = pytest.mark.unit
 
 
-def test_simulate_accepts_op_directive(build_voltage_divider, stub_xyce_execution):
-    stub_xyce_execution()
-    circuit = build_voltage_divider()
-
-    result = circuit.simulate(".OP")
-
-    assert ".OP" in result.netlist
-
-
-def test_simulate_accepts_tran_directive(build_transient_graph, stub_xyce_execution):
-    stub_xyce_execution(
-        waveforms=pd.DataFrame({"TIME": [0.0, 1.0], "V(N_1)": [0.0, 1.0], "V(N_2)": [0.0, 0.5]})
-    )
-    circuit = build_transient_graph()
-
-    result = circuit.simulate(".TRAN 1u 10u")
-
-    assert ".TRAN 1u 10u" in result.netlist
-
-
-def test_simulate_accepts_ac_directive(build_voltage_divider, stub_xyce_execution):
-    stub_xyce_execution(waveforms=pd.DataFrame({"FREQ": [1.0], "V(N_1)": [10.0], "V(N_2)": [5.0]}))
-    circuit = build_voltage_divider()
-
-    result = circuit.simulate(".AC DEC 10 1 1e6")
-
-    assert ".AC DEC 10 1 1e6" in result.netlist
-
-
-def test_simulate_accepts_dc_directive(build_voltage_divider, stub_xyce_execution):
-    stub_xyce_execution(waveforms=pd.DataFrame({"V(N_1)": [0.0, 10.0], "V(N_2)": [0.0, 5.0]}))
-    circuit = build_voltage_divider()
-
-    result = circuit.simulate(".DC V_src 0 10 1")
-
-    assert ".DC V_src 0 10 1" in result.netlist
-
-
-def test_simulate_strips_analysis_directive_whitespace(build_voltage_divider, stub_xyce_execution):
-    stub_xyce_execution()
-    circuit = build_voltage_divider()
-
-    result = circuit.simulate("  .OP  ")
-
-    assert ".OP" in result.netlist
-    assert "  .OP  " not in result.netlist
+@pytest.fixture
+def executable(tmp_path):
+    path = tmp_path / "Xyce.py"
+    path.write_text(f"#!{sys.executable}\n" + r'''
+import csv
+from pathlib import Path
+import re
+import sys
+text = Path(sys.argv[-1]).read_text()
+print("solver stdout")
+print("solver stderr", file=sys.stderr)
+if ".FAIL" in text:
+    sys.exit(3)
+match = re.search(r"(?m)^V_\S+\s+\S+\s+\S+\s+DC\s+(\S+)", text)
+voltage = float(match.group(1)) if match else 1.0
+for line in text.splitlines():
+    if line.upper().startswith(".PRINT"):
+        output = re.search(r"FILE=(\S+)", line).group(1)
+        variables = re.sub(r"^.*?FILE=\S+\s+(?:PRECISION=\d+\s+)?", "", line).split()
+        target = Path(output)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        values = [voltage if "N_1" in variable else voltage / 2 for variable in variables]
+        with target.open("w", newline="") as handle:
+            writer = csv.writer(handle)
+            writer.writerow(variables)
+            writer.writerow(values)
+for analysis, name in re.findall(r"(?mi)^\.MEASURE\s+(TRAN|AC|DC)\s+(\S+)", text):
+    extension = {"TRAN": "mt0", "AC": "ma0", "DC": "ms0"}[analysis.upper()]
+    with Path("circuit.cir." + extension).open("a") as handle:
+        handle.write(name + " = 5.000000e-01\n")
+Path("notes.txt").write_text("attached diagnostics")
+''', encoding="utf-8")
+    if os.name == "nt":
+        launcher = tmp_path / "Xyce.cmd"
+        launcher.write_text(f'@"{sys.executable}" "{path}" %*\n', encoding="utf-8")
+        return str(launcher)
+    path.chmod(0o755)
+    return str(path)
 
 
-def test_simulate_rejects_unknown_analysis_directive(build_voltage_divider, stub_xyce_execution):
-    stub_xyce_execution()
-    circuit = build_voltage_divider()
-
-    with pytest.raises(ValueError, match=r"\.OP, \.TRAN, \.AC, \.DC"):
-        circuit.simulate(".NOISE")
-
-
-def test_simulate_rejects_missing_dot_in_analysis_directive(build_voltage_divider, stub_xyce_execution):
-    stub_xyce_execution()
-    circuit = build_voltage_divider()
-
-    with pytest.raises(ValueError, match="analysis_cmd must start with a SPICE analysis directive"):
-        circuit.simulate("OP")
+@pytest.fixture
+def graph(executable, tmp_path):
+    graph = CircuitGraph(xyce_path=executable, base_out_dir=tmp_path / "runs")
+    graph.add_node("gnd", is_ground=True)
+    graph.add_branch("vin", "gnd", [VoltageSource("src", 10)])
+    graph.add_branch("vin", "out", [Resistor("r1", 1000)])
+    graph.add_branch("out", "gnd", [Resistor("r2", 1000)])
+    return graph
 
 
-def test_simulate_defaults_print_vars_to_all_non_ground_user_nodes(build_voltage_divider, stub_xyce_execution):
-    stub_xyce_execution()
-    circuit = build_voltage_divider()
-
-    result = circuit.simulate(".OP")
-
-    assert ".PRINT DC FORMAT=CSV FILE=output.csv V(N_1) V(N_2)" in result.netlist
-
-
-def test_simulate_rejects_empty_print_vars(build_voltage_divider, stub_xyce_execution):
-    stub_xyce_execution()
-    circuit = build_voltage_divider()
-
-    with pytest.raises(ValueError, match="print_vars must be a non-empty list of strings."):
-        circuit.simulate(".OP", print_vars=[])
-
-
-def test_simulate_rejects_non_list_print_vars(build_voltage_divider, stub_xyce_execution):
-    stub_xyce_execution()
-    circuit = build_voltage_divider()
-
-    with pytest.raises(ValueError, match="print_vars must be a non-empty list of strings."):
-        circuit.simulate(".OP", print_vars="V(N_1)")
-
-
-def test_simulate_rejects_non_string_print_var_entries(build_voltage_divider, stub_xyce_execution):
-    stub_xyce_execution()
-    circuit = build_voltage_divider()
-
-    with pytest.raises(TypeError, match="print_vars item must be a string."):
-        circuit.simulate(".OP", print_vars=["V(N_1)", 7])
-
-
-def test_simulate_builds_netlist_with_single_print_and_end(build_voltage_divider, stub_xyce_execution):
-    stub_xyce_execution()
-    circuit = build_voltage_divider()
-
-    result = circuit.simulate(".OP")
-
+@pytest.mark.parametrize("command, print_type", [
+    (".OP", "DC"), (".TRAN 1u 1m", "TRAN"),
+    (".AC DEC 10 1 1e6", "AC"), (".DC V_src 1 3 1", "DC"),
+    ("  .op  ", "DC"),
+])
+def test_simulation_uses_project_and_loads_declared_waveforms(graph, command, print_type):
+    result = graph.simulate(command)
+    assert f".PRINT {print_type} FORMAT=CSV FILE=output.csv V(N_1) V(N_2)" in result.netlist
     assert result.netlist.count(".PRINT") == 1
-    assert result.netlist.endswith(".END\n")
+    assert result.netlist.count("\n.END\n") == 1
+    assert result.waveforms.iloc[0].tolist() == [10, 5]
+    assert result.stdout.strip() == "solver stdout"
+    assert result.stderr.strip() == "solver stderr"
+    assert result.solve_time_sec >= 0
+    assert not result.run_dir.exists()
+    assert result.output("waveforms").frame is result.waveforms
 
 
-def test_simulate_op_uses_print_dc_not_print_op(build_voltage_divider, stub_xyce_execution):
-    stub_xyce_execution()
-    circuit = build_voltage_divider()
-
-    result = circuit.simulate(".OP")
-
-    assert ".PRINT DC" in result.netlist
-    assert ".PRINT OP" not in result.netlist
+def test_optional_attachments_are_loaded_before_cleanup(graph):
+    result = graph.simulate_op(output_specs=[OutputSpec.text("notes", "notes.txt")])
+    assert result.output("notes").text == "attached diagnostics"
+    assert not result.run_dir.exists()
 
 
-def test_simulate_inplace_applies_only_recognized_non_ground_voltage_columns(
-    build_voltage_divider,
-    stub_xyce_execution,
-):
-    waveforms = pd.DataFrame({"V(N_1)": [10.0], "V(N_2)": [5.0], "V(0)": [0.0], "V(N_999)": [9.0]})
-    stub_xyce_execution(waveforms=waveforms)
-    circuit = build_voltage_divider()
-
-    circuit.simulate(".OP", inplace=True)
-
-    assert circuit.G.nodes["vin"]["solved_voltage"] == 10.0
-    assert circuit.G.nodes["vout"]["solved_voltage"] == 5.0
-    assert "solved_voltage" not in circuit.G.nodes["gnd"]
+def test_kept_runs_use_distinct_directories(graph):
+    first = graph.simulate_op(keep_run_dir=True)
+    second = graph.simulate_op(keep_run_dir=True)
+    assert first.run_dir != second.run_dir
+    assert (first.run_dir / "circuit.cir").exists()
 
 
-def test_simulate_inplace_ignores_non_voltage_and_hidden_columns(build_voltage_divider, stub_xyce_execution):
-    waveforms = pd.DataFrame(
-        {
-            "TIME": [0.0],
-            "V(N_1)": [10.0],
-            "V(_INT_N_1_N_2_0_step1)": [7.5],
-            "I(V_SRC)": [0.1],
-        }
+def test_same_mapping_renders_print_behavior_measurement_and_initial_condition(graph):
+    graph.add_branch("behavior", "gnd", [
+        BehavioralSource("b", lambda n: f"V({n['out']})", "V"),
+    ])
+    graph.add_measurement("TRAN", "peak", lambda n: f"MAX V({n['out']})")
+    graph.add_directive(lambda n: f".IC V({n['out']})=0")
+    result = graph.simulate_transient(
+        "1u", "1m", print_vars=lambda n: iter([f"V({n['out']})", f"V({n['vin']},{n['out']})"])
     )
-    stub_xyce_execution(waveforms=waveforms)
-    circuit = build_voltage_divider()
-
-    circuit.simulate(".OP", inplace=True)
-
-    assert circuit.G.nodes["vin"]["solved_voltage"] == 10.0
-    assert "solved_voltage" not in circuit.G.nodes["vout"]
-
-
-def test_simulate_inplace_rejects_multirow_waveforms(build_transient_graph, stub_xyce_execution):
-    stub_xyce_execution(
-        waveforms=pd.DataFrame({"TIME": [0.0, 1.0], "V(N_1)": [0.0, 1.0], "V(N_2)": [0.0, 0.5]})
-    )
-    circuit = build_transient_graph()
-
-    with pytest.raises(ValueError, match="Cannot use inplace=True with multi-point sweeps."):
-        circuit.simulate(".TRAN 1u 10u", inplace=True)
+    assert "B_b N_3 0 V={V(N_2)}" in result.netlist
+    assert ".IC V(N_2)=0" in result.netlist
+    assert result.netlist.count(".MEASURE TRAN peak MAX V(N_2)") == 1
+    assert list(result.waveforms.columns) == ["V(N_2)", "V(N_1,N_2)"]
+    assert result.measurements()["peak"].value == 0.5
+    restored = pickle.loads(pickle.dumps(result))
+    assert restored.netlist == result.netlist
+    assert restored.waveforms.equals(result.waveforms)
 
 
-def test_simulate_returns_original_graph_snapshot_before_inplace_updates(
-    build_voltage_divider,
-    stub_xyce_execution,
-):
-    stub_xyce_execution()
-    circuit = build_voltage_divider()
-
-    result = circuit.simulate(".OP", inplace=True)
-
-    assert "solved_voltage" not in result.original_graph.nodes["vin"]
-    assert "solved_voltage" not in result.original_graph.nodes["vout"]
-    assert circuit.G.nodes["vin"]["solved_voltage"] == 10.0
-
-
-def test_simulate_returns_expanded_graph_independent_from_circuit_graph(
-    build_voltage_divider,
-    stub_xyce_execution,
-):
-    stub_xyce_execution()
-    circuit = build_voltage_divider()
-
-    result = circuit.simulate(".OP")
-    result.expanded_graph.add_node("result_only")
-
-    assert "result_only" not in circuit.G
+def test_repeat_solves_preserve_historical_graphs_and_unsampled_nodes(graph):
+    source = graph.G.edges["vin", "gnd", 0]["elements"][0]
+    source.dc_value = 2
+    first = graph.simulate_op()
+    source.dc_value = 8
+    second = graph.simulate_op(print_vars=lambda n: [f"V({n['vin']})"])
+    assert first.solved_graph().nodes["vin"]["solved_voltage"] == 2
+    assert second.solved_graph().nodes["vin"]["solved_voltage"] == 8
+    assert "solved_voltage" not in second.solved_graph().nodes["out"]
+    assert first.original_graph.edges["vin", "gnd", 0]["elements"][0].dc_value == 2
+    assert "DC 2" in first.netlist
+    assert all("solved_voltage" not in data for _, data in graph.G.nodes(data=True))
 
 
-def test_simulate_returns_copied_spice_to_user_node(monkeypatch, build_voltage_divider, stub_xyce_execution):
-    class TrackingCompiler(graph_module.NetlistCompiler):
-        last_instance = None
-
-        def __init__(self, graph, spice_directives):
-            super().__init__(graph, spice_directives)
-            TrackingCompiler.last_instance = self
-
-    monkeypatch.setattr(graph_module, "NetlistCompiler", TrackingCompiler)
-    stub_xyce_execution()
-    circuit = build_voltage_divider()
-
-    result = circuit.simulate(".OP")
-    compiler_instance = TrackingCompiler.last_instance
-    result.spice_to_user_node["N_1"] = "changed"
-
-    assert compiler_instance is not None
-    assert result.spice_to_user_node is not compiler_instance.spice_to_user_node
-    assert compiler_instance.spice_to_user_node["N_1"] == "vin"
+def test_result_graphs_and_project_outputs_are_isolated(graph):
+    result = graph.simulate_op()
+    graph.G.edges["vin", "gnd", 0]["elements"][0].dc_value = 99
+    assert result.original_graph.edges["vin", "gnd", 0]["elements"][0].dc_value == 10
+    result.expanded_graph.edges["vin", "gnd", 0]["elements"][0].dc_value = 7
+    assert result.original_graph.edges["vin", "gnd", 0]["elements"][0].dc_value == 10
 
 
-def test_simulate_rejects_too_many_deprecated_positional_arguments(build_voltage_divider, stub_xyce_execution):
-    stub_xyce_execution()
-    circuit = build_voltage_divider()
-
-    with pytest.raises(TypeError, match="simulate\\(\\) accepts at most two deprecated positional arguments."):
-        circuit.simulate("OP", ".OP", ["V(N_1)"], ["V(N_2)"])
-
-
-def test_simulate_rejects_legacy_analysis_mismatch(build_voltage_divider, stub_xyce_execution):
-    stub_xyce_execution()
-    circuit = build_voltage_divider()
-
-    with pytest.raises(ValueError, match="analysis_cmd must start with '.OP'."):
-        circuit.simulate("OP", ".TRAN 1u 1u")
+def test_project_failure_keeps_evidence_without_graph_updates(graph):
+    graph.add_directive(".FAIL")
+    with pytest.raises(XyceRunError) as caught:
+        graph.simulate_op()
+    error = caught.value
+    assert error.returncode == 3
+    assert error.run_dir.exists()
+    assert "solver stdout" in error.stdout
+    assert all("solved_voltage" not in data for _, data in graph.G.nodes(data=True))
 
 
-def test_simulate_rejects_duplicate_legacy_print_vars(build_voltage_divider, stub_xyce_execution):
-    stub_xyce_execution()
-    circuit = build_voltage_divider()
-
-    with pytest.raises(TypeError, match="print_vars must be passed once."):
-        circuit.simulate("OP", ".OP", ["V(N_1)"], print_vars=["V(N_2)"])
-
-
-def test_simulate_inplace_rejects_existing_solved_voltage(build_voltage_divider, stub_xyce_execution):
-    stub_xyce_execution()
-    circuit = build_voltage_divider()
-    circuit.G.nodes["vin"]["solved_voltage"] = 99.0
-
-    with pytest.raises(RuntimeError, match="Attribute 'solved_voltage' already exists on node."):
-        circuit.simulate(".OP", inplace=True)
+@pytest.mark.parametrize("command", ["OP", ".NOISE V(N_1) V_src DEC 10 1 1e6", "", " "])
+def test_invalid_analysis_does_not_launch(graph, command):
+    with pytest.raises((TypeError, ValueError)):
+        graph.simulate(command)
+    assert not graph.base_out_dir.exists()
 
 
-def test_simulate_op_raises_when_no_non_ground_user_nodes_are_available(stub_xyce_execution, tmp_path):
-    stub_xyce_execution()
-    circuit = CircuitGraph(xyce_path="Xyce", base_out_dir=str(tmp_path))
-    circuit.add_node("gnd", is_ground=True)
-    circuit.add_branch("gnd", "gnd", [VoltageSource("src", 0.0)])
-
-    with pytest.raises(ValueError, match="No non-ground user nodes available for default print_vars."):
-        circuit.simulate(".OP")
+@pytest.mark.parametrize("variables", [[], (), "V(N_1)", [3], [""]])
+def test_invalid_print_variables_fail_before_launch(graph, variables):
+    with pytest.raises((TypeError, ValueError)):
+        graph.simulate_op(print_vars=variables)
+    assert not graph.base_out_dir.exists()
 
 
-def test_simulate_transient_wrapper_includes_nonzero_start_offset(build_transient_graph, stub_xyce_execution):
-    stub_xyce_execution(
-        waveforms=pd.DataFrame({"TIME": [0.0, 1.0], "V(N_1)": [0.0, 1.0], "V(N_2)": [0.0, 0.5]})
-    )
-    circuit = build_transient_graph()
-
-    result = circuit.simulate_transient("1u", "10u", start="2u")
-
-    assert ".TRAN 1u 10u 2u" in result.netlist
+def test_legacy_simulate_and_inplace_are_removed(graph):
+    with pytest.raises(TypeError):
+        graph.simulate("OP", ".OP")
+    with pytest.raises(TypeError):
+        graph.simulate_op(inplace=True)
 
 
-def test_simulate_wrappers_validate_string_inputs(build_voltage_divider, build_transient_graph, stub_xyce_execution):
-    stub_xyce_execution()
+def test_simulation_shortcuts_preserve_native_analysis_arguments(graph):
+    assert ".TRAN 1u 1m 1n" in graph.simulate_transient("1u", "1m", "1n").netlist
+    assert ".AC LIN 5 1 10" in graph.simulate_ac("LIN", "5", "1", "10").netlist
+    assert ".DC V_src 1 3 1" in graph.simulate_dc("V_src", "1", "3", "1").netlist
 
-    with pytest.raises(TypeError, match="step must be a string."):
-        build_transient_graph().simulate_transient(1, "10u")
 
-    with pytest.raises(TypeError, match="sweep_type must be a string."):
-        build_voltage_divider().simulate_ac(10, "5", "1", "1e3")
+@pytest.mark.parametrize("call", [
+    lambda g: g.simulate_transient("", "1m"),
+    lambda g: g.simulate_transient("1u", ""),
+    lambda g: g.simulate_transient("1u", "1m", ""),
+    lambda g: g.simulate_ac("", "5", "1", "10"),
+    lambda g: g.simulate_ac("LIN", "", "1", "10"),
+    lambda g: g.simulate_ac("LIN", "5", "", "10"),
+    lambda g: g.simulate_ac("LIN", "5", "1", ""),
+    lambda g: g.simulate_dc("", "1", "3", "1"),
+    lambda g: g.simulate_dc("V_src", "", "3", "1"),
+    lambda g: g.simulate_dc("V_src", "1", "", "1"),
+    lambda g: g.simulate_dc("V_src", "1", "3", ""),
+])
+def test_shortcut_inputs_are_validated_before_launch(graph, call):
+    with pytest.raises((TypeError, ValueError)):
+        call(graph)
+    assert not graph.base_out_dir.exists()
 
-    with pytest.raises(TypeError, match="source_name must be a string."):
-        build_voltage_divider().simulate_dc(1, "0", "10", "1")
+
+def test_projection_rejects_stale_unsampled_voltage(graph):
+    graph.G.nodes["out"]["solved_voltage"] = 8
+    result = graph.simulate_op(print_vars=lambda n: [f"V({n['vin']})"])
+    with pytest.raises(RuntimeError, match="solved_voltage"):
+        result.solved_graph()

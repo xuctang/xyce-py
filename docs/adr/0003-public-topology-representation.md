@@ -1,3 +1,10 @@
 # Public topology representation
 
-`CircuitGraph.G` and `CircuitGraph.spice_directives` remain visible because `xyce-py` treats the NetworkX circuit topology and SPICE directive list as advanced user-facing representations, not hidden implementation state. Public helpers own normal construction and validation, while direct topology access is reserved for callers that intentionally need NetworkX inspection or explicit `NetlistCompiler` use.
+CircuitGraph.G exposes the NetworkX topology for inspection. A branch owns
+its sequence, but its element objects remain live until compilation. Changing
+a source affects the next solve. Each compiled body and solve result snapshots
+the circuit independently.
+
+CircuitGraph.spice_directives is a tuple of ordered declarations. Use
+add_directive to append a declaration and compile_body().lines to inspect
+resolved text and node names.

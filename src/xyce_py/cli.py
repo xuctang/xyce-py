@@ -53,7 +53,7 @@ def _summarize_output(artifact: OutputArtifact) -> dict[str, object]:
 
 def _summarize_result(project: XyceProject, result: XyceProjectResult) -> dict[str, object]:
     return {
-        "netlist_path": str(result.execution.netlist_path),
+        "netlist_path": str(result.netlist_path),
         "outputs": {
             name: _summarize_output(artifact)
             for name, artifact in result.outputs.items()
@@ -88,7 +88,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="xyce-py", description="Run Xyce netlists through xyce-py.")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    run_parser = subparsers.add_parser("run", help="Run an exact Xyce netlist file.")
+    run_parser = subparsers.add_parser("run", help="Run a project copy of a Xyce netlist file.")
     run_parser.add_argument("netlist", type=Path, help="Path to the Xyce netlist file.")
     run_parser.add_argument("--name", help="Project name. Defaults to the netlist file stem.")
     run_parser.add_argument("--xyce-path", help="Path to the Xyce executable. Defaults to auto-detection.")
@@ -145,6 +145,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     except XyceRunError as exc:
         print(str(exc), file=sys.stderr)
         return exc.returncode or 1
-    except FileExistsError as exc:
+    except (OSError, ValueError, TypeError) as exc:
         print(str(exc), file=sys.stderr)
         return 1

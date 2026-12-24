@@ -14,7 +14,7 @@ def test_eleven_terminal_template_preserves_circuit_connectivity(tmp_path, xyce_
     for index in range(10):
         graph.add_branch(f"input_{index}", "gnd", [VoltageSource(f"src_{index}", index + 1)])
     # Unequal resistances and source voltages make terminal miswiring observable.
-    graph.add_subcircuit("\n".join([
+    graph.add_directive("\n".join([
         ".SUBCKT SUM " + " ".join(f"p{index}" for index in range(11)),
         *(f"R{index} p{index} p10 {1000 * (index + 1)}" for index in range(10)),
         "RLOAD p10 0 1000",

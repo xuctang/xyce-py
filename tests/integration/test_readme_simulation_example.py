@@ -15,3 +15,12 @@ def test_run_with_xyce_readme_snippet_executes(xyce_path_or_skip):
 
     assert "result" in namespace
     assert len(namespace["result"].waveforms) == 1
+
+def test_delayed_pulse_example(xyce_path_or_skip):
+    namespace = {}
+    exec(extract_python_snippet("Transient response"), namespace)
+    result = namespace["result"]
+    assert result.measurements()["PEAK"].value == pytest.approx(
+        result.waveforms.iloc[:, 1].max(), rel=1e-5
+    )
+    assert not result.run_dir.exists()

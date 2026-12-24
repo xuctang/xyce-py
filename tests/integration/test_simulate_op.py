@@ -61,7 +61,7 @@ def test_simulate_op_current_source_bias_real_xyce(tmp_path, xyce_path_or_skip):
 def test_simulate_op_diode_bias_real_xyce(tmp_path, xyce_path_or_skip):
     circuit = CircuitGraph(xyce_path=xyce_path_or_skip, base_out_dir=str(tmp_path))
     circuit.add_node("gnd", is_ground=True)
-    circuit.add_model(".MODEL DFAST D(IS=1e-9)")
+    circuit.add_directive(".MODEL DFAST D(IS=1e-9)")
     circuit.add_branch("vin", "gnd", [VoltageSource("src", 5.0)])
     circuit.add_branch("vin", "anode", [Resistor("r1", 1000)])
     circuit.add_branch("anode", "gnd", [Diode("d1", "DFAST")])
@@ -133,7 +133,7 @@ def test_reverse_diode_matches_raw_xyce_with_identical_solver_options(tmp_path, 
         xyce_path=xyce_path_or_skip, base_out_dir=str(tmp_path), solver_params=options,
     )
     graph.add_node("gnd", is_ground=True)
-    graph.add_model(".MODEL DMOD D(IS=1e-14)")
+    graph.add_directive(".MODEL DMOD D(IS=1e-14)")
     graph.add_branch("bias", "gnd", [VoltageSource("bias", -1)])
     graph.add_branch("bias", "gnd", [Diode("d", "DMOD")])
     result = graph.simulate_op(print_vars=["I(V_bias)"])

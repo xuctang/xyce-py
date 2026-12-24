@@ -1,11 +1,10 @@
 from __future__ import annotations
 
-import pandas as pd
 import pytest
 
-from xyce_py.compiler import NetlistCompiler
-from xyce_py.graph import CircuitGraph
-from xyce_py.models import Capacitor, Resistor, VoltageSource
+from test_simulate_semantics import executable as executable
+from xyce_py import CircuitGraph
+from xyce_py import Capacitor, Resistor, VoltageSource
 
 
 pytestmark = pytest.mark.unit
@@ -35,16 +34,17 @@ def _hidden_nodes(graph) -> list[str]:
 
 def test_large_circuit_compile_is_stable_across_repeated_runs():
     circuit = _build_large_circuit()
-    compiler = NetlistCompiler(circuit.G, circuit.spice_directives)
+    compiler = circuit.compile_body()
 
-    baseline_netlist = compiler.compile()
+    baseline_netlist = compiler.lines
     baseline_user_to_spice_node = compiler.user_to_spice_node.copy()
     baseline_spice_to_user_node = compiler.spice_to_user_node.copy()
     baseline_hidden_nodes = _hidden_nodes(compiler.expanded_graph)
     baseline_edge_count = len(list(compiler.expanded_graph.edges(keys=True)))
 
     for _ in range(3):
-        netlist = compiler.compile()
+        compiler = circuit.compile_body()
+        netlist = compiler.lines
         assert netlist == baseline_netlist
         assert compiler.user_to_spice_node == baseline_user_to_spice_node
         assert compiler.spice_to_user_node == baseline_spice_to_user_node
@@ -54,17 +54,10 @@ def test_large_circuit_compile_is_stable_across_repeated_runs():
     assert not any(isinstance(node, str) and node.startswith("_INT_") for node in circuit.G.nodes)
 
 
-def test_large_circuit_simulate_is_stable_and_does_not_leak_internal_state(stub_xyce_execution):
+def test_large_circuit_simulate_is_stable_and_does_not_leak_internal_state(executable, tmp_path):
     circuit = _build_large_circuit()
-    stub_xyce_execution(
-        waveforms=pd.DataFrame(
-            {
-                "V(N_1)": [10.0],
-                "V(N_2)": [9.5],
-                "V(N_3)": [9.0],
-            }
-        )
-    )
+    circuit.xyce_path = executable
+    circuit.base_out_dir = tmp_path / 'runs'
 
     baseline_node_count = len(circuit.G.nodes)
     baseline_edge_count = len(circuit.G.edges)

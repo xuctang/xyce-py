@@ -4,14 +4,6 @@
 
 `xyce-py` provides security fixes for the latest public release line.
 
-| Version | Supported |
-| --- | --- |
-| 1.0.x | Yes |
-| Earlier versions | No |
-
-Prerelease versions published to TestPyPI are release-candidate artifacts only
-and are not supported after the corresponding final release is published.
-
 ## Reporting a Vulnerability
 
 Report suspected vulnerabilities through [GitHub private vulnerability reporting](https://github.com/xuctang/xyce-py/security/advisories/new).

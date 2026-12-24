@@ -18,13 +18,15 @@ Run the relevant checks before opening a pull request:
 ```bash
 pytest tests/unit
 pytest tests/property
-pytest tests/packaging
+pytest -m xyce tests/integration
+# In an environment installed from a wheel or sdist
+pytest -m packaging tests/packaging
 python -m mypy src/xyce_py
 python -m ruff check src tests
 ```
 
 Real-Xyce integration tests require a local Sandia Xyce executable and are marked
-with `@pytest.mark.xyce`.
+with `@pytest.mark.xyce`. Explicit selection requires Xyce. Regenerate the API reference with `python docs/generate_reference.py` after an editable install.
 
 ## Contribution Rules
 

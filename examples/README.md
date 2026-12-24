@@ -1,13 +1,9 @@
-# xyce-py Examples
+# Examples
 
-These notebooks are designed as common user pipelines. They are intentionally
-kept small and deterministic so users can inspect the flow before running Xyce.
+Install xyce-py, Xyce, ipykernel and nbconvert. Run from the checkout with
+`jupyter nbconvert --execute --to notebook --output-dir="$TMPDIR" examples/*.ipynb`.
+Each notebook uses a temporary run directory and checks its own numerical results.
 
-| Notebook | Target audience | Pipeline |
-| --- | --- | --- |
-| `01_circuitgraph_quickstart.ipynb` | Python users building circuits programmatically | Build a `CircuitGraph`, compile a netlist, optionally run `.OP`, inspect waveforms and solved graph output |
-| `02_raw_netlist_and_features.ipynb` | Existing Xyce users moving exact netlists into Python | Run raw Xyce projects and generate advanced directive projects with configurable feature specs |
-| `03_sweeps_for_design_analysis.ipynb` | Design and data-analysis users exploring parameter spaces | Build deterministic parameter sweeps and Monte Carlo sweeps, inspect generated points and netlists |
-
-The examples avoid hidden setup. Cells that require Xyce first check whether an
-executable is available. Compile-only cells run with the Python package alone.
+1. [Graph quick start](01_circuitgraph_quickstart.ipynb) builds a voltage divider and measures a delayed RC pulse.
+2. [Native continuation](02_native_continuation.ipynb) compares an existing file with a managed project on a joint DC DATA path.
+3. [Design sweeps](03_sweeps_for_design_analysis.ipynb) collects a Cartesian grid and streams independent samples.

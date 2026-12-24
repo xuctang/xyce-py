@@ -1,361 +1,198 @@
 from __future__ import annotations
 
-from pathlib import Path
+import pickle
+import sys
 
-import pandas as pd
 import pytest
-from pandas.testing import assert_frame_equal
 
+from xyce_py import OutputSpec, XyceProcessResult, XyceProject, XyceRunError
 import xyce_py.netlists as netlists
-from xyce_py.engine import XyceExecutionResult, XyceRunError
-from xyce_py.netlists import XyceProject, XyceProjectResult
-from xyce_py.outputs import OutputSpec
-
 
 pytestmark = pytest.mark.unit
+NETLIST = "* native project\n.END\n"
 
 
-RAW_NETLIST = """* raw voltage divider
-V1 1 0 DC 5
-R1 1 2 1000
-R2 2 0 1000
-.OP
-.PRINT DC FORMAT=CSV FILE=output.csv V(1) V(2)
-.END
-"""
+def install_solver(monkeypatch, *, files=None, returncode=0):
+    calls = []
+    def execute(args, *, xyce_path, cwd, timeout):
+        calls.append((args, xyce_path, cwd, timeout))
+        assert (cwd / "circuit.cir").read_text() == NETLIST
+        for name, text in (files or {}).items():
+            path = cwd / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        return XyceProcessResult((xyce_path, *args), cwd, returncode, "out", "err", 0.25)
+    monkeypatch.setattr(netlists, "run_xyce", execute)
+    return calls
 
 
-def _fake_execution(run_dir: Path, *, owns_run_dir: bool = True) -> XyceExecutionResult:
-    return XyceExecutionResult(
-        run_dir=run_dir,
-        netlist_path=run_dir / "circuit.cir",
-        stdout="solver stdout",
-        stderr="solver stderr",
-        waveforms=pd.DataFrame({"V(1)": [5.0]}),
-        solve_time_sec=0.25,
-        owns_run_dir=owns_run_dir,
-    )
+@pytest.mark.parametrize("text", ["", "   ", "* .END\n", ".SUBCKT a 1\n.ENDS\n"])
+def test_project_requires_complete_native_netlist(text):
+    with pytest.raises(ValueError):
+        XyceProject("native", text)
 
 
-def test_xyce_project_rejects_empty_or_unterminated_netlists():
-    with pytest.raises(ValueError, match="netlist_content must be a non-empty string"):
-        XyceProject("raw", "")
-
-    with pytest.raises(ValueError, match="must contain a top-level '.END' line"):
-        XyceProject("raw", "* missing end\nR1 1 0 1k\n")
-
-    with pytest.raises(ValueError, match="must contain a top-level '.END' line"):
-        XyceProject("raw", "* .END in comment only\nR1 1 0 1k\n")
-
-
-def test_xyce_project_from_file_reads_exact_netlist_content(tmp_path):
-    netlist_path = tmp_path / "input.cir"
-    netlist_path.write_text(RAW_NETLIST)
-
-    project = XyceProject.from_file(
-        netlist_path,
-        output_specs=[OutputSpec.csv("waveforms", "output.csv")],
-    )
-
-    assert project.name == "input"
-    assert project.netlist_content == RAW_NETLIST
-    assert project.output_specs == (OutputSpec.csv("waveforms", "output.csv"),)
+def test_from_file_reads_exact_text_and_owns_output_sequence(tmp_path):
+    path = tmp_path / "physical.cir"
+    path.write_text(NETLIST)
+    specs = [OutputSpec.text("report", "report.txt", required=False)]
+    project = XyceProject.from_file(path, output_specs=iter(specs))
+    specs.clear()
+    assert project.name == "physical"
+    assert project.netlist_content == NETLIST
+    assert len(project.output_specs) == 1
 
 
-def test_xyce_project_from_file_accepts_explicit_name(tmp_path):
-    netlist_path = tmp_path / "input.cir"
-    netlist_path.write_text(RAW_NETLIST)
-
-    project = XyceProject.from_file(netlist_path, name="release-smoke")
-
-    assert project.name == "release-smoke"
-
-
-def test_xyce_project_rejects_duplicate_output_spec_names():
-    with pytest.raises(ValueError, match="Duplicate output spec name"):
-        XyceProject(
-            "raw",
-            RAW_NETLIST,
-            output_specs=(
-                OutputSpec.csv("waveforms", "one.csv"),
-                OutputSpec.text("waveforms", "two.txt"),
-            ),
-        )
-
-
-def test_xyce_project_run_invokes_engine_with_exact_raw_netlist_and_collects_outputs(
-    monkeypatch,
-    tmp_path,
-):
-    captured: dict[str, object] = {}
-
-    def _fake_run_xyce_netlist(**kwargs):
-        captured.update(kwargs)
-        run_dir = Path(kwargs["base_out_dir"]) / (kwargs["run_name"] or "raw-run")
-        run_dir.mkdir(parents=True)
-        (run_dir / "output.csv").write_text("TIME,V(1),V(2)\n0.0,5.0,2.5\n")
-        (run_dir / "measure.txt").write_text("gain = 0.5\n")
-        (run_dir / "circuit.cir").write_text(kwargs["netlist_content"])
-        return _fake_execution(run_dir)
-
-    monkeypatch.setattr(netlists, "run_xyce_netlist", _fake_run_xyce_netlist)
-    project = XyceProject(
-        "raw-run",
-        RAW_NETLIST,
-        output_specs=(
-            OutputSpec.csv("waveforms", "output.csv"),
-            OutputSpec.text("measurements", "measure.txt"),
-        ),
-    )
-
-    result = project.run(
-        xyce_path="/opt/Xyce",
-        base_out_dir=tmp_path,
-        keep_run_dir=True,
-        timeout=9.5,
-    )
-
-    assert isinstance(result, XyceProjectResult)
-    assert captured["xyce_path"] == "/opt/Xyce"
-    assert captured["netlist_content"] == RAW_NETLIST
-    assert captured["csv_name"] == "output.csv"
-    assert captured["keep_run_dir"] is True
-    assert captured["run_name"] is None
-    assert captured["output_paths"] == ("output.csv", "output.prn", "measure.txt")
-    assert captured["timeout"] == 9.5
-    assert_frame_equal(
-        result.outputs["waveforms"].frame,
-        pd.DataFrame({"TIME": [0.0], "V(1)": [5.0], "V(2)": [2.5]}),
-    )
-    assert result.output("measurements").text == "gain = 0.5\n"
-    assert result.stdout == "solver stdout"
-    assert result.stderr == "solver stderr"
+def test_project_without_csv_does_not_invent_output(monkeypatch, tmp_path):
+    calls = install_solver(monkeypatch)
+    result = XyceProject("native", NETLIST).run(xyce_path=sys.executable, base_out_dir=tmp_path, timeout=2)
+    assert dict(result.outputs) == {}
+    assert result.netlist_path.read_text() == NETLIST
+    assert result.stdout == "out" and result.stderr == "err"
     assert result.solve_time_sec == 0.25
+    assert calls[0][0] == ["circuit.cir"]
+    assert calls[0][3] == 2
 
 
-def test_xyce_project_result_outputs_are_read_only(tmp_path):
-    execution = _fake_execution(tmp_path)
-    result = XyceProjectResult(execution=execution, outputs={})
-
-    with pytest.raises(TypeError):
-        result.outputs["waveforms"] = object()
-
-
-def test_xyce_project_result_parses_measurement_text_output(tmp_path):
-    execution = _fake_execution(tmp_path)
-    result = XyceProjectResult(
-        execution=execution,
-        outputs={
-            "measurements": netlists.OutputArtifact(
-                spec=OutputSpec.text("measurements", "circuit.cir.mt0"),
-                path=tmp_path / "circuit.cir.mt0",
-                exists=True,
-                text="GAIN = 5.000000e-01\n",
-            )
-        },
-    )
-
-    assert result.measurements()["GAIN"].value == 0.5
-
-
-def test_xyce_project_result_measurements_rejects_non_text_output(tmp_path):
-    execution = _fake_execution(tmp_path)
-    result = XyceProjectResult(
-        execution=execution,
-        outputs={
-            "waveforms": netlists.OutputArtifact(
-                spec=OutputSpec.csv("waveforms", "output.csv"),
-                path=tmp_path / "output.csv",
-                exists=True,
-                frame=pd.DataFrame({"V(1)": [1.0]}),
-            )
-        },
-    )
-
-    with pytest.raises(TypeError, match="is not a text output artifact"):
-        result.measurements("waveforms")
-
-
-def test_xyce_project_run_uses_first_csv_output_as_engine_waveform_file(monkeypatch, tmp_path):
-    captured: dict[str, object] = {}
-
-    def _fake_run_xyce_netlist(**kwargs):
-        captured.update(kwargs)
-        run_dir = Path(kwargs["base_out_dir"]) / (kwargs["run_name"] or "raw-run")
-        run_dir.mkdir(parents=True)
-        (run_dir / "main.prn").write_text("text\n")
-        (run_dir / "nested").mkdir()
-        (run_dir / "nested" / "waveforms.csv").write_text("TIME,V(1)\n0.0,1.0\n")
-        (run_dir / "circuit.cir").write_text(kwargs["netlist_content"])
-        return _fake_execution(run_dir)
-
-    monkeypatch.setattr(netlists, "run_xyce_netlist", _fake_run_xyce_netlist)
-    project = XyceProject(
-        "raw-run",
-        RAW_NETLIST,
-        output_specs=(
-            OutputSpec.text("listing", "main.prn"),
-            OutputSpec.csv("waveforms", "nested/waveforms.csv"),
-        ),
-    )
-
-    project.run(base_out_dir=tmp_path)
-
-    assert captured["csv_name"] == "nested/waveforms.csv"
-
-
-def test_xyce_project_run_defaults_to_output_csv_when_no_csv_output_specs(monkeypatch, tmp_path):
-    captured: dict[str, object] = {}
-
-    def _fake_run_xyce_netlist(**kwargs):
-        captured.update(kwargs)
-        run_dir = Path(kwargs["base_out_dir"]) / (kwargs["run_name"] or "raw-run")
-        run_dir.mkdir(parents=True)
-        (run_dir / "measure.txt").write_text("gain = 0.5\n")
-        (run_dir / "circuit.cir").write_text(kwargs["netlist_content"])
-        return _fake_execution(run_dir)
-
-    monkeypatch.setattr(netlists, "run_xyce_netlist", _fake_run_xyce_netlist)
-    project = XyceProject("raw-run", RAW_NETLIST, output_specs=(OutputSpec.text("measure", "measure.txt"),))
-
-    project.run(base_out_dir=tmp_path)
-
-    assert captured["csv_name"] == "output.csv"
-
-
-def test_xyce_project_run_keeps_artifacts_by_default(monkeypatch, tmp_path):
-    def _fake_run_xyce_netlist(**kwargs):
-        run_dir = Path(kwargs["base_out_dir"]) / (kwargs["run_name"] or "raw-run")
-        run_dir.mkdir(parents=True)
-        (run_dir / "output.csv").write_text("TIME,V(1)\n0.0,1.0\n")
-        (run_dir / "output.prn").write_text("prn")
-        (run_dir / "circuit.cir").write_text(kwargs["netlist_content"])
-        return _fake_execution(run_dir)
-
-    monkeypatch.setattr(netlists, "run_xyce_netlist", _fake_run_xyce_netlist)
-
-    result = XyceProject("raw-run", RAW_NETLIST, (OutputSpec.csv("waveforms", "output.csv"),)).run(
-        base_out_dir=tmp_path
-    )
-
-    assert result.execution.netlist_path.exists()
-    assert (result.run_dir / "output.csv").exists()
-    assert (result.run_dir / "output.prn").exists()
-
-
-def test_xyce_project_run_removes_declared_artifacts_when_keep_run_dir_is_false(monkeypatch, tmp_path):
-    def _fake_run_xyce_netlist(**kwargs):
-        run_dir = Path(kwargs["base_out_dir"]) / (kwargs["run_name"] or "raw-run")
-        run_dir.mkdir(parents=True)
-        (run_dir / "output.csv").write_text("TIME,V(1)\n0.0,1.0\n")
-        (run_dir / "output.prn").write_text("prn")
-        (run_dir / "measure.txt").write_text("gain = 0.5\n")
-        (run_dir / "circuit.cir").write_text(kwargs["netlist_content"])
-        return _fake_execution(run_dir)
-
-    monkeypatch.setattr(netlists, "run_xyce_netlist", _fake_run_xyce_netlist)
-    project = XyceProject(
-        "raw-run",
-        RAW_NETLIST,
-        (
-            OutputSpec.csv("waveforms", "output.csv"),
-            OutputSpec.text("measure", "measure.txt"),
-        ),
-    )
-
-    result = project.run(base_out_dir=tmp_path, keep_run_dir=False)
-
-    assert not result.execution.netlist_path.exists()
-    assert not (result.run_dir / "output.csv").exists()
-    assert not (result.run_dir / "output.prn").exists()
-    assert not (result.run_dir / "measure.txt").exists()
+def test_project_loads_all_outputs_before_cleaning_owned_directory(monkeypatch, tmp_path):
+    install_solver(monkeypatch, files={"nested/wave.csv": "TIME,V(1)\n0,1\n", "report.txt": "GAIN = 0.5\n"})
+    project = XyceProject("native", NETLIST, (
+        OutputSpec.csv("waveforms", "nested/wave.csv"),
+        OutputSpec.text("measurements", "report.txt"),
+    ))
+    result = project.run(xyce_path=sys.executable, base_out_dir=tmp_path, keep_run_dir=False)
     assert not result.run_dir.exists()
-    assert result.outputs["waveforms"].frame.iloc[0]["V(1)"] == 1.0
-    assert result.outputs["measure"].text == "gain = 0.5\n"
+    assert result.output("waveforms").frame.iloc[0]["V(1)"] == 1
+    assert result.measurements()["GAIN"].value == 0.5
+    with pytest.raises(TypeError):
+        result.outputs["other"] = result.output("waveforms")
+    copied = pickle.loads(pickle.dumps(result))
+    assert copied.output("waveforms").frame.equals(result.output("waveforms").frame)
 
 
-def test_xyce_project_run_preserves_target_dir_when_keep_run_dir_is_false(monkeypatch, tmp_path):
-    target_dir = tmp_path / "caller-target"
-
-    def _fake_run_xyce_netlist(**kwargs):
-        run_dir = Path(kwargs["target_dir"])
-        run_dir.mkdir(parents=True)
-        (run_dir / "output.csv").write_text("TIME,V(1)\n0.0,1.0\n")
-        (run_dir / "output.prn").write_text("prn")
-        (run_dir / "circuit.cir").write_text(kwargs["netlist_content"])
-        return _fake_execution(run_dir, owns_run_dir=False)
-
-    monkeypatch.setattr(netlists, "run_xyce_netlist", _fake_run_xyce_netlist)
-
-    result = XyceProject(
-        "raw-run",
-        RAW_NETLIST,
-        (OutputSpec.csv("waveforms", "output.csv"),),
-    ).run(
-        target_dir=target_dir,
-        keep_run_dir=False,
-    )
-
-    assert result.run_dir == target_dir
-    assert target_dir.exists()
-    assert not result.execution.netlist_path.exists()
-    assert not (target_dir / "output.csv").exists()
-    assert not (target_dir / "output.prn").exists()
-    assert result.outputs["waveforms"].frame.iloc[0]["V(1)"] == 1.0
+def test_caller_directory_and_unrelated_files_survive_cleanup(monkeypatch, tmp_path):
+    install_solver(monkeypatch, files={"report.txt": "report"})
+    target = tmp_path / "caller"
+    target.mkdir()
+    (target / "model.lib").write_text("user input")
+    result = XyceProject("native", NETLIST, (OutputSpec.text("report", "report.txt"),)).run(
+        xyce_path=sys.executable, target_dir=target, keep_run_dir=False)
+    assert target.is_dir()
+    assert (target / "model.lib").read_text() == "user input"
+    assert not result.netlist_path.exists()
+    assert not (target / "report.txt").exists()
 
 
-def test_xyce_project_run_preserves_artifacts_when_required_output_is_missing(monkeypatch, tmp_path):
-    def _fake_run_xyce_netlist(**kwargs):
-        run_dir = Path(kwargs["base_out_dir"]) / (kwargs["run_name"] or "raw-run")
-        run_dir.mkdir(parents=True)
-        (run_dir / "circuit.cir").write_text(kwargs["netlist_content"])
-        return _fake_execution(run_dir)
-
-    monkeypatch.setattr(netlists, "run_xyce_netlist", _fake_run_xyce_netlist)
-    project = XyceProject("raw-run", RAW_NETLIST, (OutputSpec.csv("waveforms", "missing.csv"),))
-
-    with pytest.raises(FileNotFoundError, match="Required Xyce output 'waveforms'"):
-        project.run(base_out_dir=tmp_path, keep_run_dir=False)
-
-    assert (tmp_path / "raw-run" / "circuit.cir").exists()
-
-
-def test_xyce_project_run_records_optional_missing_outputs(monkeypatch, tmp_path):
-    def _fake_run_xyce_netlist(**kwargs):
-        run_dir = Path(kwargs["base_out_dir"]) / (kwargs["run_name"] or "raw-run")
-        run_dir.mkdir(parents=True)
-        (run_dir / "circuit.cir").write_text(kwargs["netlist_content"])
-        return _fake_execution(run_dir)
-
-    monkeypatch.setattr(netlists, "run_xyce_netlist", _fake_run_xyce_netlist)
-    project = XyceProject(
-        "raw-run",
-        RAW_NETLIST,
-        (OutputSpec.csv("waveforms", "missing.csv", required=False),),
-    )
-
-    result = project.run(base_out_dir=tmp_path)
-
-    assert result.outputs["waveforms"].exists is False
-    assert result.outputs["waveforms"].frame is None
+@pytest.mark.parametrize("existing", ["circuit.cir", "report.txt", "nested/wave.csv"])
+def test_existing_managed_files_fail_without_overwriting(monkeypatch, tmp_path, existing):
+    install_solver(monkeypatch)
+    target = tmp_path / "caller"
+    old = target / existing
+    old.parent.mkdir(parents=True)
+    old.write_text("original")
+    project = XyceProject("native", NETLIST, (
+        OutputSpec.text("report", "report.txt"), OutputSpec.csv("waveforms", "nested/wave.csv")))
+    with pytest.raises(FileExistsError):
+        project.run(xyce_path=sys.executable, target_dir=target)
+    assert old.read_text() == "original"
+    if existing != "circuit.cir":
+        assert not (target / "circuit.cir").exists()
 
 
-def test_xyce_project_run_propagates_xyce_run_errors_without_collecting_outputs(monkeypatch, tmp_path):
-    def _raise_error(**kwargs):
-        raise XyceRunError("solver failed", returncode=1)
+def test_failure_retains_process_evidence_and_files(monkeypatch, tmp_path):
+    install_solver(monkeypatch, returncode=7, files={"partial.txt": "partial"})
+    with pytest.raises(XyceRunError) as caught:
+        XyceProject("native", NETLIST).run(
+            xyce_path=sys.executable, base_out_dir=tmp_path, keep_run_dir=False)
+    error = caught.value
+    assert error.returncode == 7 and error.stdout == "out" and error.stderr == "err"
+    assert error.netlist_path.read_text() == NETLIST
+    assert (error.run_dir / "partial.txt").exists()
 
-    monkeypatch.setattr(netlists, "run_xyce_netlist", _raise_error)
-    project = XyceProject("raw-run", RAW_NETLIST, (OutputSpec.csv("waveforms", "output.csv"),))
 
-    with pytest.raises(XyceRunError, match="solver failed"):
-        project.run(base_out_dir=tmp_path)
+def test_parse_failure_keeps_success_exit_code_logs_and_original_cause(monkeypatch, tmp_path):
+    install_solver(monkeypatch)
+    with pytest.raises(XyceRunError) as caught:
+        XyceProject("native", NETLIST, (OutputSpec.csv("waveforms", "missing.csv"),)).run(
+            xyce_path=sys.executable, base_out_dir=tmp_path, keep_run_dir=False)
+    error = caught.value
+    assert error.returncode == 0
+    assert error.stdout == "out" and error.stderr == "err"
+    assert error.solve_time_sec == 0.25
+    assert isinstance(error.__cause__, FileNotFoundError)
+    assert error.cause is error.__cause__
+    assert error.netlist_path.exists()
 
 
-def test_xyce_project_run_validates_run_name_and_keep_run_dir(monkeypatch, tmp_path):
-    project = XyceProject("raw-run", RAW_NETLIST)
+def test_present_corrupt_optional_output_is_an_error(monkeypatch, tmp_path):
+    install_solver(monkeypatch, files={"broken.csv": 'TIME,V(1)\n0,"unterminated\n'})
+    with pytest.raises(XyceRunError) as caught:
+        XyceProject("native", NETLIST, (OutputSpec.csv("waveforms", "broken.csv", required=False),)).run(
+            xyce_path=sys.executable, base_out_dir=tmp_path, keep_run_dir=False)
+    assert caught.value.returncode == 0
+    assert caught.value.netlist_path.exists()
 
-    with pytest.raises(ValueError, match="run_name must be a non-empty string"):
-        project.run(base_out_dir=tmp_path, run_name=" ")
 
-    with pytest.raises(TypeError, match="keep_run_dir must be a boolean"):
-        project.run(base_out_dir=tmp_path, keep_run_dir="yes")
+def test_project_timeout_enriches_existing_error_without_losing_cause(monkeypatch, tmp_path):
+    original = TimeoutError("deadline")
+    error = XyceRunError("timed out", stdout="partial", cause=original)
+    def timeout(*args, **kwargs):
+        raise error
+    monkeypatch.setattr(netlists, "run_xyce", timeout)
+    with pytest.raises(XyceRunError) as caught:
+        XyceProject("native", NETLIST).run(xyce_path=sys.executable, base_out_dir=tmp_path)
+    assert caught.value is error
+    assert error.cause is original
+    assert error.netlist_path.exists()
+
+
+def test_optional_missing_output_is_explicit(monkeypatch, tmp_path):
+    install_solver(monkeypatch)
+    result = XyceProject("native", NETLIST, (OutputSpec.csv("waveforms", "missing.csv", required=False),)).run(
+        xyce_path=sys.executable, base_out_dir=tmp_path)
+    assert result.output("waveforms").exists is False
+
+
+def test_explicit_relative_executable_resolves_before_directory_changes(monkeypatch, tmp_path):
+    import os
+    if os.name == "nt":
+        pytest.skip("POSIX executable script")
+    exe = tmp_path / "bin" / "Xyce"
+    exe.parent.mkdir()
+    exe.write_text("#!/bin/sh\nprintf 'native output'\n")
+    exe.chmod(0o755)
+    monkeypatch.chdir(tmp_path)
+    result = XyceProject("native", NETLIST).run(xyce_path="./bin/Xyce", base_out_dir="runs")
+    assert result.stdout == "native output"
+    assert result.execution.command[0] == str(exe)
+
+
+def test_invalid_executable_fails_before_creating_run_directory(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        XyceProject("native", NETLIST).run(xyce_path=str(tmp_path / "missing"), base_out_dir=tmp_path / "runs")
+    assert not (tmp_path / "runs").exists()
+
+
+def test_nested_symlink_cannot_write_outside_target(monkeypatch, tmp_path):
+    install_solver(monkeypatch)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    target = tmp_path / "caller"
+    target.mkdir()
+    try:
+        (target / "nested").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks unavailable")
+    with pytest.raises(ValueError, match="escapes"):
+        XyceProject("native", NETLIST, (OutputSpec.csv("waveforms", "nested/out.csv"),)).run(
+            xyce_path=sys.executable, target_dir=target)
+    assert list(outside.iterdir()) == []
+    assert not (target / "circuit.cir").exists()
+
+
+def test_default_runs_use_distinct_directories(monkeypatch, tmp_path):
+    install_solver(monkeypatch)
+    project = XyceProject("native", NETLIST)
+    first = project.run(xyce_path=sys.executable, base_out_dir=tmp_path)
+    second = project.run(xyce_path=sys.executable, base_out_dir=tmp_path)
+    assert first.run_dir != second.run_dir

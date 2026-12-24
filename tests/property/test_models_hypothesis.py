@@ -6,7 +6,7 @@ import string
 import pytest
 from hypothesis import given, strategies as st
 
-from xyce_py.models import Resistor
+from xyce_py import Resistor
 
 
 pytestmark = pytest.mark.property
@@ -59,5 +59,5 @@ def test_value_like_validation_accepts_expected_domains_under_hypothesis(value):
     if isinstance(value, str):
         assert spice_line.endswith(f" {value}")
     else:
-        assert math.isclose(resistor.value, float(value))
-        assert spice_line.endswith(f" {float(value)}")
+        assert math.isclose(resistor.value, value)
+        assert spice_line.endswith(f" {value}")

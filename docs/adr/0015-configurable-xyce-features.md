@@ -1,5 +1,7 @@
 # Configurable Xyce feature specs
 
+> Superseded in 2.0. See the [migration guide](../migration.md). The text below describes the 1.x decision.
+
 `xyce-py` needs to support the full Xyce feature surface without pretending to
 own Xyce's simulator grammar. Xyce contains many analysis directives, device and
 model families, solver options, output/report modes, XDM flows, and ADMS model

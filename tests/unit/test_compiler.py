@@ -1,248 +1,146 @@
 from __future__ import annotations
 
+import pickle
+
 import pytest
 
-from xyce_py.compiler import NetlistBody, NetlistCompiler
-from xyce_py.graph import CircuitGraph
-from xyce_py.models import (
-    BJT,
-    Capacitor,
-    RawNTerminalDevice,
-    RawTwoTerminalElement,
-    Resistor,
-    VoltageSource,
+from xyce_py import (
+    BJT, Capacitor, CircuitGraph, NetlistBody, OutputSpec, PrintDirective,
+    RawNTerminalDevice, RawTwoTerminalElement, Resistor, VoltageSource,
 )
-
 
 pytestmark = pytest.mark.unit
 
 
-def _build_series_circuit(element_count: int) -> CircuitGraph:
-    circuit = CircuitGraph(xyce_path="Xyce")
-    circuit.add_node("gnd", is_ground=True)
-    circuit.add_node("n1")
-    elements = [Resistor(f"r{index}", index + 1) for index in range(element_count)]
-    circuit.add_branch("n1", "gnd", elements)
-    return circuit
+def series(count=3):
+    graph = CircuitGraph()
+    graph.add_node("gnd", is_ground=True)
+    graph.add_branch("out", "gnd", (Resistor(f"r{i}", i + 1) for i in range(count)))
+    return graph
 
 
-def test_compile_expands_four_element_branch_into_three_hidden_nodes():
-    compiler = NetlistCompiler(_build_series_circuit(4).G, [])
-
-    compiler.compile()
-    hidden_nodes = [node for node, data in compiler.expanded_graph.nodes(data=True) if data.get("is_hidden")]
-
-    assert hidden_nodes == ["_INT_N_1_0_0_step1", "_INT_N_1_0_0_step2", "_INT_N_1_0_0_step3"]
-    assert len(list(compiler.expanded_graph.edges(keys=True))) == 4
-
-
-def test_compile_expands_ten_element_branch_without_hidden_name_collisions():
-    compiler = NetlistCompiler(_build_series_circuit(10).G, [])
-
-    compiler.compile()
-    hidden_nodes = [node for node, data in compiler.expanded_graph.nodes(data=True) if data.get("is_hidden")]
-
-    assert len(hidden_nodes) == 9
-    assert len(hidden_nodes) == len(set(hidden_nodes))
+@pytest.mark.parametrize("count", [1, 2, 4, 10])
+def test_series_expansion_and_repeat_compilation(count):
+    graph = series(count)
+    first = graph.compile_body()
+    second = graph.compile_body()
+    assert isinstance(first, NetlistBody)
+    hidden = [node for node, data in first.expanded_graph.nodes(data=True) if data.get("is_hidden")]
+    assert len(hidden) == count - 1
+    assert len(set(hidden)) == len(hidden)
+    assert first.lines == second.lines
+    assert list(first.expanded_graph.edges) == list(second.expanded_graph.edges)
+    assert len(first.expanded_graph.edges) == count
+    assert len(graph.G.edges) == 1
+    assert ".END" not in first.lines
 
 
-def test_compile_hidden_nodes_are_unique_across_parallel_branches():
-    circuit = CircuitGraph(xyce_path="Xyce")
-    circuit.add_node("gnd", is_ground=True)
-    circuit.add_branch("n1", "gnd", [Resistor("r1", 1000), Capacitor("c1", "1u")])
-    circuit.add_branch("n1", "gnd", [Resistor("r2", 2000), Capacitor("c2", "2u")])
-    compiler = NetlistCompiler(circuit.G, [])
-
-    compiler.compile()
-    hidden_nodes = [node for node, data in compiler.expanded_graph.nodes(data=True) if data.get("is_hidden")]
-
-    assert hidden_nodes == ["_INT_N_1_0_0_step1", "_INT_N_1_0_1_step1"]
+def test_parallel_hidden_node_names_do_not_collide():
+    graph = series(3)
+    graph.add_branch("out", "gnd", [Capacitor("c", "1u"), Resistor("r", 2)])
+    body = graph.compile_body()
+    hidden = [node for node, data in body.expanded_graph.nodes(data=True) if data.get("is_hidden")]
+    assert len(hidden) == len(set(hidden)) == 3
 
 
-def test_compile_hidden_node_names_are_deterministic_across_repeated_calls():
-    compiler = NetlistCompiler(_build_series_circuit(3).G, [])
-
-    compiler.compile()
-    first = [node for node, data in compiler.expanded_graph.nodes(data=True) if data.get("is_hidden")]
-    compiler.compile()
-    second = [node for node, data in compiler.expanded_graph.nodes(data=True) if data.get("is_hidden")]
-
-    assert second == first
-
-
-def test_compile_repeated_calls_reset_expanded_graph_state():
-    compiler = NetlistCompiler(_build_series_circuit(5).G, [])
-
-    compiler.compile()
-    first_edge_count = len(list(compiler.expanded_graph.edges(keys=True)))
-    compiler.compile()
-    second_edge_count = len(list(compiler.expanded_graph.edges(keys=True)))
-
-    assert first_edge_count == second_edge_count == 5
-
-
-def test_compile_preserves_directive_then_element_then_device_order():
-    circuit = CircuitGraph(xyce_path="Xyce")
-    circuit.add_node("gnd", is_ground=True)
-    circuit.add_model(".MODEL DFAST D(IS=1e-9)")
-    circuit.add_branch("vin", "gnd", [VoltageSource("src", 5.0)])
-    circuit.add_branch("collector", "gnd", [Resistor("load", 1000)])
-    circuit.add_device(BJT("amp", "QMOD"), ["collector", "base", "gnd"])
-    compiler = NetlistCompiler(circuit.G, circuit.spice_directives)
-
-    lines = compiler.compile().splitlines()
-
-    assert lines[0] == "* Generated Circuit"
-    assert lines[1] == ".MODEL DFAST D(IS=1e-9)"
-    assert not any("GMIN" in line for line in lines)
-    assert lines[2].startswith("V_src ")
-    assert lines[3].startswith("R_load ")
-    assert lines[4].startswith("Q_amp ")
-
-
-def test_compile_emits_only_caller_options_after_models():
-    circuit = CircuitGraph(xyce_path="Xyce")
-    circuit.add_node("gnd", is_ground=True)
-    circuit.add_model(".MODEL DFAST D(IS=1e-9)")
-    circuit.add_options(".OPTIONS NONLIN RELTOL=1e-4")
-    circuit.add_branch("vin", "gnd", [VoltageSource("src", 5.0)])
-    compiler = NetlistCompiler(circuit.G, circuit.spice_directives)
-
-    lines = compiler.compile().splitlines()
-
-    assert lines[1] == ".MODEL DFAST D(IS=1e-9)"
-    assert not any("GMIN" in line for line in lines)
-    assert lines[2] == ".OPTIONS NONLIN RELTOL=1e-4"
-    assert lines[3].startswith("V_src ")
-
-
-def test_compile_handles_device_only_grounded_graph():
-    circuit = CircuitGraph(xyce_path="Xyce")
-    circuit.add_node("gnd", is_ground=True)
-    circuit.add_device(BJT("amp", "QMOD"), ["collector", "base", "gnd"])
-    compiler = NetlistCompiler(circuit.G, [])
-
-    netlist = compiler.compile()
-
-    assert "Q_amp N_1 N_2 0 QMOD" in netlist
-    assert netlist.endswith(".END\n")
-
-
-def test_compile_includes_raw_template_element_and_device_lines():
-    circuit = CircuitGraph(xyce_path="Xyce")
-    circuit.add_node("gnd", is_ground=True)
-    circuit.add_branch("vin", "gnd", [VoltageSource("src", 5.0)])
-    circuit.add_branch(
-        "vin",
-        "vout",
-        [RawTwoTerminalElement("load", "R_$name $node_pos $node_neg 1k")],
-    )
-    circuit.add_device(
-        RawNTerminalDevice(
-            "amp",
-            "AMP_MODEL",
-            terminals=2,
-            template="X_$name $n0 $n1 $model_name",
-        ),
-        ["vin", "vout"],
-    )
-    compiler = NetlistCompiler(circuit.G, circuit.spice_directives)
-
-    netlist = compiler.compile()
-
-    assert "R_load N_1 N_2 1k" in netlist
-    assert "X_amp N_1 N_2 AMP_MODEL" in netlist
-
-
-def test_compile_handles_directive_only_grounded_graph():
-    circuit = CircuitGraph(xyce_path="Xyce")
-    circuit.add_node("gnd", is_ground=True)
-    circuit.add_model(".MODEL DFAST D(IS=1e-9)")
-    compiler = NetlistCompiler(circuit.G, circuit.spice_directives)
-
-    netlist = compiler.compile()
-
-    assert netlist == "* Generated Circuit\n.MODEL DFAST D(IS=1e-9)\n.END\n"
-
-
-def test_compile_appends_end_exactly_once():
-    compiler = NetlistCompiler(_build_series_circuit(1).G, [])
-
-    netlist = compiler.compile()
-
-    assert netlist.count(".END") == 1
-    assert netlist.endswith(".END\n")
-
-
-def test_compile_body_returns_public_compiler_result_without_end_line():
-    compiler = NetlistCompiler(_build_series_circuit(1).G, [])
-
-    compiled_body = compiler.compile_body()
-
-    assert isinstance(compiled_body, NetlistBody)
-    assert compiled_body.lines[-1].startswith("R_r0 ")
-    assert ".END" not in compiled_body.lines
-    assert compiled_body.user_to_spice_node == compiler.user_to_spice_node
-    assert compiled_body.spice_to_user_node == compiler.spice_to_user_node
-    assert compiled_body.expanded_graph is not compiler.expanded_graph
-
-
-def test_compile_body_exposes_read_only_user_spice_node_mappings():
-    compiler = NetlistCompiler(_build_series_circuit(1).G, [])
-
-    compiled_body = compiler.compile_body()
-
+def test_mapping_keys_preserve_integer_string_and_native_looking_node_names():
+    graph = series(1)
+    for i, node in enumerate([1, "1", "N_1"]):
+        graph.add_branch(node, "gnd", [Resistor(f"extra{i}", 1)])
+    body = graph.compile_body()
+    assert len(set(body.user_to_spice_node.values())) == 5
+    assert body.user_to_spice_node[1] != body.user_to_spice_node["1"]
+    for node, native in body.user_to_spice_node.items():
+        assert body.spice_to_user_node[native] == node
     with pytest.raises(TypeError):
-        compiled_body.user_to_spice_node["n1"] = "changed"
-    with pytest.raises(TypeError):
-        compiled_body.spice_to_user_node["N_1"] = "changed"
+        body.user_to_spice_node["out"] = "other"
 
 
-def test_compile_body_expanded_graph_is_independent_from_compiler_state():
-    compiler = NetlistCompiler(_build_series_circuit(1).G, [])
-
-    compiled_body = compiler.compile_body()
-    compiled_body.expanded_graph.add_node("body_only")
-
-    assert "body_only" not in compiler.expanded_graph
-
-
-def test_compiler_public_state_properties_are_defensive():
-    compiler = NetlistCompiler(_build_series_circuit(1).G, [])
-
-    compiler.compile()
-    with pytest.raises(TypeError):
-        compiler.user_to_spice_node["n1"] = "changed"
-    with pytest.raises(TypeError):
-        compiler.spice_to_user_node["N_1"] = "changed"
-
-    expanded_graph = compiler.expanded_graph
-    expanded_graph.add_node("external_only")
-
-    assert "external_only" not in compiler.expanded_graph
+def test_elements_devices_and_raw_templates_share_the_mapping():
+    graph = CircuitGraph()
+    graph.add_node("gnd", is_ground=True)
+    graph.add_directive(".MODEL QMOD NPN")
+    graph.add_branch("vin", "gnd", [VoltageSource("src", 5)])
+    graph.add_branch("vin", "out", [
+        RawTwoTerminalElement("r", "R_$name $node_pos $node_neg 1k"),
+        Capacitor("c", "1u"),
+    ])
+    graph.add_device(BJT("q", "QMOD"), ("out", "vin", "gnd"))
+    graph.add_device(RawNTerminalDevice("x", "AMP", 2, "X_$name $n0 $n1 $model_name"), ["vin", "out"])
+    body = graph.compile_body()
+    assert "V_src N_1 0 DC 5" in body.lines
+    assert "Q_q N_2 N_1 0 QMOD" in body.lines
+    assert "X_x N_1 N_2 AMP" in body.lines
+    assert "_DEV_q" not in body.user_to_spice_node
+    assert len([1 for _, _, data in body.expanded_graph.edges(data=True) if data.get("is_device_link")]) == 5
 
 
-def test_compile_user_spice_node_mappings_are_stable_across_repeated_calls():
-    compiler = NetlistCompiler(_build_series_circuit(2).G, [])
+def test_body_snapshot_owns_nested_metadata_and_elements():
+    graph = series(2)
+    graph.G.graph["nested"] = {"values": [1]}
+    graph.G.nodes["out"]["nested"] = [2]
+    body = graph.compile_body()
+    graph.G.graph["nested"]["values"].append(3)
+    graph.G.nodes["out"]["nested"].append(4)
+    graph.G.edges["out", "gnd", 0]["elements"][0].value = 99
+    assert body.original_graph.graph["nested"]["values"] == [1]
+    assert body.original_graph.nodes["out"]["nested"] == [2]
+    assert body.original_graph.edges["out", "gnd", 0]["elements"][0].value == 1
 
-    compiler.compile()
-    first_user_to_spice_node = compiler.user_to_spice_node.copy()
-    first_spice_to_user_node = compiler.spice_to_user_node.copy()
-    compiler.compile()
 
-    assert compiler.user_to_spice_node == first_user_to_spice_node
-    assert compiler.spice_to_user_node == first_spice_to_user_node
+def test_body_project_collects_print_and_preserves_directive_order():
+    graph = series(1)
+    graph.add_directive(".options NONLIN RELTOL=1e-4")
+    graph.add_directive(".MODEL DFAST D")
+    body = graph.compile_body()
+    project = body.to_project("stage", [
+        ".TRAN 1u 1m",
+        PrintDirective("TRAN", iter(["V(N_1)"]), file="wave.csv", precision=17),
+        ".OPTIONS TIMEINT METHOD=gear",
+    ], [OutputSpec.text("log", "diagnostics.txt", required=False)])
+    assert project.netlist_content.index(".options") < project.netlist_content.index(".MODEL")
+    assert project.netlist_content.index(".TRAN") < project.netlist_content.index(".PRINT") < project.netlist_content.index(".OPTIONS TIMEINT")
+    assert project.netlist_content.endswith(".END\n")
+    assert project.netlist_content.count("\n.END\n") == 1
+    assert OutputSpec.csv("waveforms", "wave.csv") in project.output_specs
+    assert "PRECISION=17" in project.netlist_content
+    assert pickle.loads(pickle.dumps(body)).lines == body.lines
 
 
-def test_compile_expanded_graph_preserves_source_graph_metadata():
-    circuit = _build_series_circuit(1)
-    circuit.G.graph["source"] = "unit-test"
-    circuit.G.nodes["n1"]["label"] = "input"
-    circuit.G.edges["n1", "gnd", 0]["tag"] = "load"
-    compiler = NetlistCompiler(circuit.G, [])
+@pytest.mark.parametrize("directives", [".OP", [], [".OP", ".END"], [".OP", "* comment\n.end"], [object()]])
+def test_project_rejects_invalid_composition(directives):
+    with pytest.raises((TypeError, ValueError)):
+        series(1).compile_project("invalid", directives)
 
-    compiler.compile()
 
-    assert compiler.expanded_graph.graph["source"] == "unit-test"
-    assert compiler.expanded_graph.nodes["n1"]["label"] == "input"
-    assert compiler.expanded_graph.edges["n1", "gnd", 0]["tag"] == "load"
+def test_parameter_validation_keeps_subcircuit_and_global_scopes_separate():
+    graph = series(1)
+    graph.add_parameter("gain", 1)
+    graph.add_directive(".GLOBAL_PARAM GAIN=2")
+    graph.add_directive(".SUBCKT amp in out\n.PARAM gain=3\nR1 in out {gain}\n.ENDS")
+    body = graph.compile_body()
+    with pytest.raises(ValueError, match="Duplicate"):
+        graph.add_parameter("GAIN", 4)
+    with pytest.raises(ValueError, match="Duplicate"):
+        body.to_project("invalid", [".PARAM Gain=4", ".OP"])
+    assert graph.compile_body().lines == body.lines
+
+
+def test_unknown_rendered_key_fails_during_compilation():
+    graph = series(1)
+    graph.add_directive(lambda nodes: f".IC V({nodes['missing']})=1")
+    with pytest.raises(KeyError):
+        graph.compile_body()
+
+
+def test_stepped_graph_measurements_require_explicit_outputs():
+    graph = series(1)
+    graph.add_measurement("TRAN", "peak", lambda n: f"MAX V({n['out']})")
+    body = graph.compile_body()
+    with pytest.raises(ValueError, match="STEP"):
+        body.to_project("step", [".STEP PARAM x LIST 1 2", ".TRAN 1u 1m"])
+    project = body.to_project("step", [".STEP PARAM x LIST 1 2", ".TRAN 1u 1m"], [
+        OutputSpec.text("first_step", "circuit.cir.mt0"),
+        OutputSpec.text("second_step", "circuit.cir.mt1"),
+    ])
+    assert [spec.name for spec in project.output_specs] == ["first_step", "second_step"]

@@ -6,7 +6,6 @@ import pytest
 
 from xyce_py.graph import CircuitGraph
 from xyce_py.models import Capacitor, Inductor, Resistor, VoltageSource
-from xyce_py.outputs import OutputSpec
 
 
 pytestmark = pytest.mark.xyce
@@ -62,7 +61,11 @@ def test_simulate_tran_pulse_source_with_start_offset_real_xyce(tmp_path, xyce_p
     translated = circuit.simulate_transient("1u", "25u").translated_waveforms()
 
     assert translated["V(vout)"].iloc[0] == pytest.approx(0.0, abs=1e-3)
-    assert translated["V(vout)"].max() > 0.1
+    before = translated.loc[translated.TIME < 5e-6, "V(vout)"]
+    during = translated.loc[translated.TIME.between(12e-6, 16e-6), "V(vout)"]
+    assert not before.empty and before.abs().max() < 1e-3
+    assert not during.empty and during.min() > 0.99
+    assert translated["V(vout)"].iloc[-1] < 1e-3
 
 
 def test_simulate_tran_collects_measurement_output_real_xyce(tmp_path, xyce_path_or_skip):
@@ -75,16 +78,15 @@ def test_simulate_tran_collects_measurement_output_real_xyce(tmp_path, xyce_path
     )
     circuit.add_branch("vin", "vout", [Resistor("r1", 1000)])
     circuit.add_branch("vout", "gnd", [Capacitor("c1", "1n")])
-    circuit.add_measurement("TRAN", "max_out", "MAX V(vout)")
+    circuit.add_measurement("TRAN", "max_out", lambda n: f"MAX V({n['vout']})")
 
     result = circuit.simulate_transient(
         "1n",
         "20n",
-        output_specs=[OutputSpec.text("measurements", "circuit.cir.mt0")],
         keep_run_dir=True,
     )
     measurements = result.measurements()
 
     assert "MAX_OUT" in measurements
     assert measurements["MAX_OUT"].value is not None
-    assert measurements["MAX_OUT"].value > 0.0
+    assert measurements["MAX_OUT"].value == pytest.approx(result.waveforms["V(N_2)"].max(), rel=1e-5)

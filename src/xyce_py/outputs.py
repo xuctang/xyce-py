@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from types import MappingProxyType
+import csv
+import io
+from typing import TextIO
 from typing import Literal
 
 import pandas as pd
@@ -33,24 +35,95 @@ def validate_relative_output_path(output_path: object, field_name: str) -> str:
     return output_path
 
 
-def read_csv_output(csv_path: Path) -> pd.DataFrame:
-    if not csv_path.exists() or csv_path.stat().st_size == 0:
-        return pd.DataFrame()
+def _header(line: str) -> list[str]:
+    # Xyce emits bare commas even inside expressions such as Re(V(A,B)).
+    fields = []
+    depth = start = 0
+    quote = ""
+    for i, char in enumerate(line):
+        if quote:
+            if char == quote:
+                quote = ""
+        elif char in "\"'":
+            quote = char
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth < 0:
+                raise ValueError("Unbalanced CSV header")
+        elif char == "," and depth == 0:
+            fields.append(line[start:i].strip())
+            start = i + 1
+    fields.append(line[start:].strip())
+    if depth or quote or not all(fields):
+        raise ValueError("Incomplete CSV header")
+    return [next(csv.reader([f], strict=True))[0] if f.startswith('"') else f for f in fields]
 
-    try:
-        return pd.read_csv(csv_path)
-    except pd.errors.EmptyDataError:
-        return pd.DataFrame()
+
+class _WaveformStream(io.TextIOBase):
+    """Normalize only the header and validate record widths as pandas reads."""
+
+    mode = "r"
+
+    def __init__(self, source: TextIO) -> None:
+        self.source = source
+        names = _header(source.readline())
+        self.width = len(names)
+        buffer = io.StringIO()
+        csv.writer(buffer, lineterminator="\n").writerow(names)
+        self.header = buffer.getvalue()
+        self.line = 1
+
+    def read(self, size: int | None = -1) -> str:
+        if size == 0:
+            return ""
+        lines = self.source.readlines(-1 if size is None else size)
+        for line in lines:
+            self.line += 1
+            # Numeric Xyce data normally needs only a delimiter count.
+            if '"' in line:
+                try:
+                    fields = next(csv.reader([line], strict=True))
+                except csv.Error as exc:
+                    raise pd.errors.ParserError(f"Invalid row {self.line}: {exc}") from exc
+                valid = len(fields) == self.width and all(f.strip() for f in fields)
+            else:
+                row = line.strip()
+                valid = (row.count(",") == self.width - 1 and bool(row)
+                         and not row.startswith(",") and not row.endswith(",")
+                         and ",," not in row)
+                if valid and (" " in row or "\t" in row):
+                    valid = all(f.strip() for f in row.split(","))
+            if not valid:
+                raise ValueError(f"CSV row {self.line} requires {self.width} nonempty fields")
+        header, self.header = self.header, ""
+        return header + "".join(lines)
+
+
+def read_csv_output(csv_path: Path | str) -> pd.DataFrame:
+    """Read a complete Xyce waveform, including differential and AC columns."""
+    with Path(csv_path).open(encoding="utf-8-sig", newline="") as source:
+        stream = _WaveformStream(source)
+        # pandas 3.1 unified its converters and deprecated float_precision.
+        if tuple(map(int, pd.__version__.split(".")[:2])) < (3, 1):
+            frame = pd.read_csv(stream, float_precision="round_trip")
+        else:
+            frame = pd.read_csv(stream)
+    if frame.empty:
+        raise ValueError(f"No waveform data in {csv_path}")
+    return frame
 
 
 @dataclass(frozen=True)
 class OutputSpec:
+    """Declare a named CSV or text file relative to the run directory."""
     name: str
     path: str
     kind: OutputKind = "csv"
     required: bool = True
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         name = _validate_non_empty_string(self.name, "name")
         path = validate_relative_output_path(self.path, "path")
         if self.kind not in {"csv", "text"}:
@@ -74,6 +147,7 @@ class OutputSpec:
 
 @dataclass(frozen=True)
 class OutputArtifact:
+    """Loaded output and its original path, which may have been cleaned up."""
     spec: OutputSpec
     path: Path
     exists: bool
@@ -126,8 +200,11 @@ def collect_output_artifacts(
     output_specs: Iterable[OutputSpec],
 ) -> Mapping[str, OutputArtifact]:
     specs = normalize_output_specs(output_specs)
-    artifacts = {
-        spec.name: load_output_artifact(run_dir, spec)
-        for spec in specs
-    }
-    return MappingProxyType(artifacts)
+    cache: dict[tuple[Path, str], OutputArtifact] = {}
+    artifacts = {}
+    for spec in specs:
+        key = (spec.resolve_path(run_dir), spec.kind)
+        if key not in cache or (spec.required and not cache[key].exists):
+            cache[key] = load_output_artifact(run_dir, spec)
+        artifacts[spec.name] = replace(cache[key], spec=spec)
+    return artifacts

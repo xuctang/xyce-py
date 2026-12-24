@@ -1,7 +1,5 @@
-# Graph-compiled Xyce projects
+# Graph-compiled projects
 
-`CircuitGraph.compile_body()` exposes the compiler result and generated node mappings for callers that need to build advanced Xyce directives explicitly. `CircuitGraph.compile_project()` appends caller-owned directive lines or configurable feature specs to that compiled body and returns an `XyceProject`.
+A graph key can be identical to a generated token or stringify like another key. Subcircuits may also shadow outer nodes. Raw text therefore retains native names. Renderers receive the mapping keyed by original Python objects so references bind explicitly and only once.
 
-This is the supported graph-level path for Xyce analyses that are not represented by `simulate_op()`, `simulate_transient()`, `simulate_ac()`, `simulate_dc()`, or `simulate()`. The package validates topology, directive-list shape, output specs, and `.END` ownership. `XyceFeatureConfig`, `XyceAnalysisSpec`, and `XyceOutputSpec` provide a configurable exact-text layer for these directives. The package does not infer `.PRINT` semantics or parse directives such as `.NOISE`, `.HB`, `.SENS`, `.FOUR`, `.MEASURE`, or `.STEP`; Xyce remains the authority for those directives.
-
-The boundary keeps `simulate()` strict because it owns waveform CSV generation and print-type inference for the four typed helpers. Advanced analyses use the raw project execution path, where callers declare exact output files through `OutputSpec`.
+Use the compiled body's project constructor for advanced directives after selecting nodes. Print declarations can generate their own output specs. Native files and multi-step reports remain explicit, since arbitrary SPICE text cannot reliably predict all filenames.

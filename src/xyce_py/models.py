@@ -1,42 +1,48 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Hashable, Mapping
-from dataclasses import dataclass, field
+from collections.abc import Callable, Hashable, Iterable, Mapping
+from copy import deepcopy
+from numbers import Real
+from pathlib import Path
+from dataclasses import dataclass
 import string
-from types import MappingProxyType
-from typing import Optional, Union
+from typing import TYPE_CHECKING, Optional, Union
 
 import networkx as nx
 import pandas as pd
 
+from ._validation import FrozenMapping, format_spice_value, owned_items, validate_real
 from ._validation import validate_non_empty_string as _validate_non_empty_string
-from .measurements import MeasurementResult, parse_measurements
+from .measurements import MeasurementResult
 from .outputs import OutputArtifact
-from ._solutions import node_voltage_updates_from_waveforms, voltage_column_reference
+from ._solutions import node_voltage_updates_from_waveforms, translated_column_name
+
+if TYPE_CHECKING:
+    from .netlists import XyceProjectResult
 
 
-ValueLike = Union[str, float]
+ValueLike = Union[str, int, float, Real]
+NodeRenderer = Callable[[Mapping[Hashable, str]], str]
 
 
-def _validate_numeric(value: object, field_name: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise TypeError(f"{field_name} must be numeric.")
-    return float(value)
+def _copy_graph(graph: nx.MultiDiGraph) -> nx.MultiDiGraph:
+    # Node keys are identities, while all associated data belongs to the snapshot.
+    return deepcopy(graph, {id(node): node for node in graph})
+
+
+def _validate_numeric(value: object, field_name: str) -> Real:
+    return validate_real(value, field_name)
 
 
 def _validate_value_like(value: object, field_name: str) -> ValueLike:
     if isinstance(value, str):
-        if not value.strip():
-            raise ValueError(f"{field_name} must be a non-empty string.")
-        return value
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise TypeError(f"{field_name} must be a non-empty string or numeric value.")
-    return float(value)
+        return _validate_non_empty_string(value, field_name)
+    return validate_real(value, field_name)
 
 
 def _format_value(value: ValueLike) -> str:
-    return value if isinstance(value, str) else str(value)
+    return format_spice_value(value, "value")
 
 
 def _validate_spice_nodes(node_pos: object, node_neg: object) -> tuple[str, str]:
@@ -73,9 +79,8 @@ def _validate_raw_template(
     return template
 
 
-def _validate_mapped_nodes(mapped_nodes: object, expected_terminals: int) -> list[str]:
-    if not isinstance(mapped_nodes, list):
-        raise TypeError("mapped_nodes must be provided as a list of node names.")
+def _validate_mapped_nodes(mapped_nodes: Iterable[str], expected_terminals: int) -> list[str]:
+    mapped_nodes = owned_items(mapped_nodes, "mapped_nodes")
     if len(mapped_nodes) != expected_terminals:
         raise ValueError(f"mapped_nodes must contain exactly {expected_terminals} node names.")
     return [
@@ -86,9 +91,10 @@ def _validate_mapped_nodes(mapped_nodes: object, expected_terminals: int) -> lis
 
 @dataclass
 class CircuitElement(ABC):
+    """Base for a two-terminal branch element."""
     name: str
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         self.name = _validate_non_empty_string(self.name, "name")
 
     @abstractmethod
@@ -98,10 +104,11 @@ class CircuitElement(ABC):
 
 @dataclass
 class NTerminalDevice(ABC):
+    """Base for a device with ordered terminals."""
     name: str
     model_name: str
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         self.name = _validate_non_empty_string(self.name, "name")
         self.model_name = _validate_non_empty_string(self.model_name, "model_name")
 
@@ -110,21 +117,22 @@ class NTerminalDevice(ABC):
     def expected_terminals(self) -> int:
         raise NotImplementedError
 
-    def _validated_mapped_nodes(self, mapped_nodes: object) -> list[str]:
+    def _validated_mapped_nodes(self, mapped_nodes: Iterable[str]) -> list[str]:
         # Keep this validation at the model boundary even though CircuitGraph
         # already checks arity when devices are added to the topology.
         return _validate_mapped_nodes(mapped_nodes, self.expected_terminals)
 
     @abstractmethod
-    def to_spice(self, mapped_nodes: list[str]) -> str:
+    def to_spice(self, mapped_nodes: Iterable[str]) -> str:
         raise NotImplementedError
 
 
 @dataclass
 class Resistor(CircuitElement):
+    """Resistance in ohms or a native expression."""
     value: ValueLike
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         super().__post_init__()
         self.value = _validate_value_like(self.value, "value")
 
@@ -135,9 +143,10 @@ class Resistor(CircuitElement):
 
 @dataclass
 class Capacitor(CircuitElement):
+    """Capacitance in farads or a native expression."""
     value: ValueLike
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         super().__post_init__()
         self.value = _validate_value_like(self.value, "value")
 
@@ -148,9 +157,10 @@ class Capacitor(CircuitElement):
 
 @dataclass
 class Inductor(CircuitElement):
+    """Inductance in henries or a native expression."""
     value: ValueLike
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         super().__post_init__()
         self.value = _validate_value_like(self.value, "value")
 
@@ -161,10 +171,11 @@ class Inductor(CircuitElement):
 
 @dataclass
 class VoltageSource(CircuitElement):
-    dc_value: float
+    """Independent voltage source."""
+    dc_value: Real | int | float
     transient_expr: Optional[str] = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         super().__post_init__()
         self.dc_value = _validate_numeric(self.dc_value, "dc_value")
         if self.transient_expr is not None:
@@ -180,10 +191,11 @@ class VoltageSource(CircuitElement):
 
 @dataclass
 class CurrentSource(CircuitElement):
-    dc_value: float
+    """Independent current source."""
+    dc_value: Real | int | float
     transient_expr: Optional[str] = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         super().__post_init__()
         self.dc_value = _validate_numeric(self.dc_value, "dc_value")
         if self.transient_expr is not None:
@@ -199,9 +211,10 @@ class CurrentSource(CircuitElement):
 
 @dataclass
 class Diode(CircuitElement):
+    """Diode referring to a named model."""
     model_name: str
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         super().__post_init__()
         self.model_name = _validate_non_empty_string(self.model_name, "model_name")
 
@@ -212,31 +225,34 @@ class Diode(CircuitElement):
 
 @dataclass
 class BJT(NTerminalDevice):
+    """Bipolar transistor with collector, base and emitter terminals."""
     @property
     def expected_terminals(self) -> int:
         return 3
 
-    def to_spice(self, mapped_nodes: list[str]) -> str:
+    def to_spice(self, mapped_nodes: Iterable[str]) -> str:
         collector, base, emitter = self._validated_mapped_nodes(mapped_nodes)
         return f"Q_{self.name} {collector} {base} {emitter} {self.model_name}"
 
 
 @dataclass
 class MOSFET(NTerminalDevice):
+    """MOS transistor with ordered drain, gate, source and bulk."""
     @property
     def expected_terminals(self) -> int:
         return 4
 
-    def to_spice(self, mapped_nodes: list[str]) -> str:
+    def to_spice(self, mapped_nodes: Iterable[str]) -> str:
         drain, gate, source, bulk = self._validated_mapped_nodes(mapped_nodes)
         return f"M_{self.name} {drain} {gate} {source} {bulk} {self.model_name}"
 
 
 @dataclass
 class Subcircuit(NTerminalDevice):
+    """Instance of a named subcircuit."""
     terminals: int
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         super().__post_init__()
         if isinstance(self.terminals, bool) or not isinstance(self.terminals, int):
             raise TypeError("terminals must be an integer.")
@@ -247,33 +263,38 @@ class Subcircuit(NTerminalDevice):
     def expected_terminals(self) -> int:
         return self.terminals
 
-    def to_spice(self, mapped_nodes: list[str]) -> str:
+    def to_spice(self, mapped_nodes: Iterable[str]) -> str:
         mapped_nodes = self._validated_mapped_nodes(mapped_nodes)
         return f"X_{self.name} {' '.join(mapped_nodes)} {self.model_name}"
 
 
 @dataclass
 class BehavioralSource(CircuitElement):
-    equation: str
+    """Current or voltage expression, optionally rendered from mapped nodes."""
+    equation: str | NodeRenderer
     source_type: str
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         super().__post_init__()
-        self.equation = _validate_non_empty_string(self.equation, "equation")
+        if not callable(self.equation):
+            self.equation = _validate_non_empty_string(self.equation, "equation")
         self.source_type = _validate_non_empty_string(self.source_type, "source_type")
         if self.source_type not in {"V", "I"}:
             raise ValueError("source_type must be exactly 'V' or 'I'.")
 
     def to_spice(self, node_pos: str, node_neg: str) -> str:
         node_pos, node_neg = _validate_spice_nodes(node_pos, node_neg)
+        if callable(self.equation):
+            raise TypeError("A graph equation renderer must be compiled through CircuitGraph.")
         return f"B_{self.name} {node_pos} {node_neg} {self.source_type}={{{self.equation}}}"
 
 
 @dataclass
 class RawTwoTerminalElement(CircuitElement):
+    """Native template for a branch element."""
     template: str
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         super().__post_init__()
         self.template = _validate_raw_template(
             self.template,
@@ -296,10 +317,11 @@ class RawTwoTerminalElement(CircuitElement):
 
 @dataclass
 class RawNTerminalDevice(NTerminalDevice):
+    """Native template with ordered device terminals."""
     terminals: int
     template: str
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         super().__post_init__()
         if isinstance(self.terminals, bool) or not isinstance(self.terminals, int):
             raise TypeError("terminals must be an integer.")
@@ -320,7 +342,7 @@ class RawNTerminalDevice(NTerminalDevice):
     def expected_terminals(self) -> int:
         return self.terminals
 
-    def to_spice(self, mapped_nodes: list[str]) -> str:
+    def to_spice(self, mapped_nodes: Iterable[str]) -> str:
         mapped_nodes = self._validated_mapped_nodes(mapped_nodes)
         substitutions = {
             "name": self.name,
@@ -332,58 +354,81 @@ class RawNTerminalDevice(NTerminalDevice):
 
 @dataclass
 class SolveResult:
+    """A graph compilation snapshot and its completed project result.
+
+    Native waveform columns are authoritative. Use translated_waveforms() for
+    readable labels and solved_graph(row) to project one sampled solution.
+    """
+
     original_graph: nx.MultiDiGraph
     expanded_graph: nx.MultiDiGraph
     netlist: str
-    waveforms: pd.DataFrame
-    solve_time_sec: float
-    stdout: str
-    spice_to_user_node: dict[str, Hashable]
-    outputs: Mapping[str, OutputArtifact] = field(default_factory=dict)
+    spice_to_user_node: Mapping[str, Hashable]
+    project_result: XyceProjectResult
 
-    def __post_init__(self):
-        object.__setattr__(self, "outputs", MappingProxyType(dict(self.outputs)))
+    def __post_init__(self) -> None:
+        self.spice_to_user_node = FrozenMapping(self.spice_to_user_node)
+
+    @property
+    def waveforms(self) -> pd.DataFrame:
+        frame = self.output("waveforms").frame
+        if frame is None:
+            raise TypeError("The waveforms output must be CSV.")
+        return frame
+
+    @property
+    def outputs(self) -> Mapping[str, OutputArtifact]:
+        return self.project_result.outputs
+
+    @property
+    def stdout(self) -> str:
+        return self.project_result.stdout
+
+    @property
+    def stderr(self) -> str:
+        return self.project_result.stderr
+
+    @property
+    def run_dir(self) -> Path:
+        return self.project_result.run_dir
+
+    @property
+    def solve_time_sec(self) -> float:
+        return self.project_result.solve_time_sec
 
     def translated_waveforms(self) -> pd.DataFrame:
-        translated_waveforms = self.waveforms.copy()
-        translated_waveforms.columns = [
-            self._translated_column_name(column) for column in translated_waveforms.columns
+        """Copy waveforms with mapped voltage labels, rejecting ambiguous labels."""
+        columns = [
+            translated_column_name(column, self.spice_to_user_node)
+            for column in self.waveforms.columns
         ]
-        return translated_waveforms
+        sources: dict[object, object] = {}
+        for original, translated in zip(self.waveforms.columns, columns):
+            if translated in sources and sources[translated] != original:
+                raise ValueError(
+                    f"Ambiguous translated waveform label {translated!r}; "
+                    "use the original waveforms columns."
+                )
+            sources[translated] = original
+        frame = self.waveforms.copy()
+        frame.columns = columns
+        return frame
 
     def solved_graph(self, row: int = 0) -> nx.MultiDiGraph:
-        solved_graph = self.original_graph.copy()
-        node_voltage_updates = node_voltage_updates_from_waveforms(
-            self.waveforms,
-            self.spice_to_user_node,
-            row,
-        )
-        for user_node_id in node_voltage_updates:
+        """Copy the original graph and attach sampled single-node voltages."""
+        solved_graph = _copy_graph(self.original_graph)
+        updates = node_voltage_updates_from_waveforms(self.waveforms, self.spice_to_user_node, row)
+        for user_node_id in solved_graph:
             if "solved_voltage" in solved_graph.nodes[user_node_id]:
-                raise RuntimeError(
-                    "Attribute 'solved_voltage' already exists on node."
-                )
-
-        for user_node_id, value in node_voltage_updates.items():
+                raise RuntimeError("Attribute 'solved_voltage' already exists on node.")
+        for user_node_id, value in updates.items():
             solved_graph.nodes[user_node_id]["solved_voltage"] = value
         return solved_graph
 
-    def _translated_column_name(self, column: object) -> object:
-        reference = voltage_column_reference(column)
-        if reference is None:
-            return column
-        spice_node, component = reference
-        if spice_node not in self.spice_to_user_node:
-            return column
-        voltage = f"V({self.spice_to_user_node[spice_node]})"
-        return f"{component}({voltage})" if component else voltage
-
     def output(self, name: str) -> OutputArtifact:
-        name = _validate_non_empty_string(name, "name")
-        return self.outputs[name]
+        """Return a declared output artifact by name."""
+        return self.project_result.output(name)
 
     def measurements(self, output_name: str = "measurements") -> Mapping[str, MeasurementResult]:
-        artifact = self.output(output_name)
-        if artifact.text is None:
-            raise TypeError(f"Output {output_name!r} is not a text output artifact.")
-        return parse_measurements(artifact.text)
+        """Parse a declared measurement text output."""
+        return self.project_result.measurements(output_name)

@@ -18,6 +18,7 @@ V1 1 0 DC 10
 R1 1 2 1000
 R2 2 0 1000
 .OP
+.MEASURE DC peak MAX V(2)
 .PRINT DC FORMAT=CSV FILE=cli.csv V(1) V(2)
 .END
 """
@@ -37,6 +38,9 @@ R2 2 0 1000
             "--csv-output",
             "waveforms",
             "cli.csv",
+            "--text-output", "measures", "circuit.cir.ms0",
+            "--optional-csv-output", "unused", "missing.csv",
+            "--optional-text-output", "log", "missing.txt",
         ],
         check=True,
         capture_output=True,
@@ -50,6 +54,10 @@ R2 2 0 1000
     assert payload["outputs"]["waveforms"]["exists"] is True
     assert payload["outputs"]["waveforms"]["rows"] == 1
     assert payload["outputs"]["waveforms"]["columns"] == ["V(1)", "V(2)"]
+
+    assert payload["outputs"]["measures"]["characters"] > 0
+    assert not payload["outputs"]["unused"]["exists"]
+    assert not payload["outputs"]["log"]["exists"]
 
     repeated = subprocess.run(completed.args, capture_output=True, text=True)
     assert repeated.returncode == 1

@@ -2,10 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from xyce_py import (
-    MonteCarloParameter, OutputSpec, SweepParameter, UniformDistribution,
-    XyceMonteCarloSweep, XyceParameterSweep, XyceProject,
-)
+from xyce_py import XyceProject, OutputSpec, XyceParameterSweep, XyceRunError
 
 
 pytestmark = pytest.mark.xyce
@@ -26,7 +23,7 @@ def test_repeated_project_never_reuses_old_waveforms(tmp_path, xyce_path_or_skip
     assert first.run_dir != second.run_dir
     assert first.output("waveforms").frame.iloc[0]["V(1)"] == pytest.approx(1)
     assert second.output("waveforms").frame.iloc[0]["V(1)"] == pytest.approx(2)
-    with pytest.raises(FileNotFoundError, match="Required Xyce output"):
+    with pytest.raises(XyceRunError):
         project(3, "new.csv").run(xyce_path=xyce_path_or_skip, base_out_dir=tmp_path)
     optional = project(4, "new.csv", required=False).run(
         xyce_path=xyce_path_or_skip, base_out_dir=tmp_path,
@@ -54,20 +51,8 @@ def test_project_prepares_multiple_directories_and_text_reports(tmp_path, xyce_p
     assert result.measurements()["PEAK"].value == pytest.approx(2)
 
 
-@pytest.mark.parametrize("monte_carlo", [False, True])
-def test_all_sweep_points_can_be_rerun_without_directory_reuse(tmp_path, xyce_path_or_skip, monte_carlo):
-    base = project("{SUPPLY}")
-    if monte_carlo:
-        sweep = XyceMonteCarloSweep(
-            "repeat", base.netlist_content,
-            (MonteCarloParameter("SUPPLY", UniformDistribution(1, 2)),),
-            samples=3, seed=7, output_specs=base.output_specs,
-        )
-    else:
-        sweep = XyceParameterSweep(
-            "repeat", base.netlist_content, (SweepParameter("SUPPLY", [1, 2, 3]),),
-            output_specs=base.output_specs,
-        )
+def test_sweep_rerun_uses_independent_directories(tmp_path, xyce_path_or_skip):
+    sweep = XyceParameterSweep.from_product(project("{SUPPLY}"), {"SUPPLY": [1, 2, 3]})
     seen: set[Path] = set()
     for _ in range(2):
         result = sweep.run(xyce_path=xyce_path_or_skip, base_out_dir=tmp_path)
@@ -76,5 +61,5 @@ def test_all_sweep_points_can_be_rerun_without_directory_reuse(tmp_path, xyce_pa
             assert run.result.run_dir not in seen
             seen.add(run.result.run_dir)
             assert run.result.output("waveforms").frame.iloc[0]["V(1)"] == pytest.approx(
-                float(run.point.parameters["SUPPLY"])
+                float(run.parameters["SUPPLY"])
             )

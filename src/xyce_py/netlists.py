@@ -4,77 +4,50 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 import shutil
+import tempfile
 from types import MappingProxyType
+from typing import Any
 
 from ._validation import validate_non_empty_string as _validate_non_empty_string
-from .engine import XyceExecutionResult, find_xyce_executable, run_xyce_netlist
+from .engine import XyceProcessResult, XyceRunError, _resolve_xyce_executable, run_xyce
 from .measurements import MeasurementResult, parse_measurements
 from .outputs import (
     OutputArtifact,
     OutputSpec,
     collect_output_artifacts,
     normalize_output_specs,
+    validate_relative_output_path,
 )
 
 
 def _netlist_has_end(netlist_content: str) -> bool:
     for line in netlist_content.splitlines():
-        stripped_line = line.strip()
-        if not stripped_line or stripped_line.startswith("*"):
-            continue
-        token = stripped_line.split(maxsplit=1)[0].upper()
-        if token == ".END":
+        stripped = line.strip()
+        if stripped and not stripped.startswith("*") and stripped.split(maxsplit=1)[0].upper() == ".END":
             return True
     return False
 
 
-def _validate_raw_netlist_content(netlist_content: object) -> str:
-    netlist_content = _validate_non_empty_string(netlist_content, "netlist_content")
-    if not _netlist_has_end(netlist_content):
-        raise ValueError("netlist_content must contain a top-level '.END' line.")
-    return netlist_content
-
-
-def _first_csv_output_path(output_specs: tuple[OutputSpec, ...]) -> str:
-    for spec in output_specs:
-        if spec.kind == "csv":
-            return spec.path
-    return "output.csv"
-
-
-def _cleanup_project_artifacts(
-    execution: XyceExecutionResult,
-    output_specs: tuple[OutputSpec, ...],
-    *,
-    remove_run_dir: bool,
-) -> None:
-    if remove_run_dir:
-        if execution.run_dir.exists():
-            shutil.rmtree(execution.run_dir)
-        return
-
-    artifact_paths = {execution.netlist_path}
-    for spec in output_specs:
-        output_path = spec.resolve_path(execution.run_dir)
-        artifact_paths.add(output_path)
-        if spec.kind == "csv":
-            artifact_paths.add(output_path.with_suffix(".prn"))
-
-    for artifact_path in artifact_paths:
-        artifact_path.unlink(missing_ok=True)
-
-
 @dataclass(frozen=True)
 class XyceProjectResult:
-    execution: XyceExecutionResult
+    """Loaded declared outputs and the process evidence for a successful project."""
+
+    execution: XyceProcessResult
     outputs: Mapping[str, OutputArtifact]
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         object.__setattr__(self, "outputs", MappingProxyType(dict(self.outputs)))
+
+    def __reduce__(self) -> tuple[Any, tuple[XyceProcessResult, dict[str, OutputArtifact]]]:
+        return type(self), (self.execution, dict(self.outputs))
 
     @property
     def run_dir(self) -> Path:
-        return self.execution.run_dir
+        return self.execution.cwd
+
+    @property
+    def netlist_path(self) -> Path:
+        return self.run_dir / "circuit.cir"
 
     @property
     def stdout(self) -> str:
@@ -86,13 +59,14 @@ class XyceProjectResult:
 
     @property
     def solve_time_sec(self) -> float:
-        return self.execution.solve_time_sec
+        return self.execution.elapsed_sec
 
     def output(self, name: str) -> OutputArtifact:
-        name = _validate_non_empty_string(name, "name")
-        return self.outputs[name]
+        """Return one declared output by its name."""
+        return self.outputs[_validate_non_empty_string(name, "name")]
 
     def measurements(self, output_name: str = "measurements") -> Mapping[str, MeasurementResult]:
+        """Parse a declared text output as Xyce measurements."""
         artifact = self.output(output_name)
         if artifact.text is None:
             raise TypeError(f"Output {output_name!r} is not a text output artifact.")
@@ -101,17 +75,21 @@ class XyceProjectResult:
 
 @dataclass(frozen=True)
 class XyceProject:
+    """A complete native netlist and the files to load after successful execution."""
+
     name: str
     netlist_content: str
     output_specs: tuple[OutputSpec, ...] = ()
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         name = _validate_non_empty_string(self.name, "name")
-        netlist_content = _validate_raw_netlist_content(self.netlist_content)
-        output_specs = normalize_output_specs(self.output_specs)
+        content = _validate_non_empty_string(self.netlist_content, "netlist_content")
+        if not _netlist_has_end(content):
+            raise ValueError("netlist_content must contain a top-level '.END' line.")
+        specs = normalize_output_specs(self.output_specs)
         object.__setattr__(self, "name", name)
-        object.__setattr__(self, "netlist_content", netlist_content)
-        object.__setattr__(self, "output_specs", output_specs)
+        object.__setattr__(self, "netlist_content", content)
+        object.__setattr__(self, "output_specs", specs)
 
     @classmethod
     def from_file(
@@ -121,13 +99,14 @@ class XyceProject:
         output_specs: Iterable[OutputSpec] = (),
         name: str | None = None,
     ) -> XyceProject:
-        netlist_path = Path(path)
-        project_name = name if name is not None else netlist_path.stem
-        return cls(
-            name=project_name,
-            netlist_content=netlist_path.read_text(encoding="utf-8"),
-            output_specs=tuple(output_specs),
-        )
+        """Read netlist text; execution writes a new copy in the run directory.
+
+        Use run_xyce directly when the original file name or relative includes
+        must retain their original directory context.
+        """
+        path = Path(path)
+        return cls(name if name is not None else path.stem,
+                   path.read_text(encoding="utf-8"), tuple(output_specs))
 
     def run(
         self,
@@ -139,34 +118,80 @@ class XyceProject:
         keep_run_dir: bool = True,
         timeout: float | None = None,
     ) -> XyceProjectResult:
+        """Run in an isolated directory, load declared outputs, then optionally clean.
+
+        Failed runs retain their files. Caller-owned directories are never removed;
+        cleanup there removes only the new netlist and declared output files.
+        """
         if run_name is not None:
-            run_name = _validate_non_empty_string(run_name, "run_name")
+            run_name = validate_relative_output_path(run_name, "run_name")
         if not isinstance(keep_run_dir, bool):
             raise TypeError("keep_run_dir must be a boolean.")
+        executable = _resolve_xyce_executable(xyce_path)
+        managed = {Path("circuit.cir")}
+        for spec in self.output_specs:
+            output = Path(spec.path)
+            if output == Path("circuit.cir"):
+                raise ValueError("Output paths must not overwrite the input circuit.cir netlist.")
+            managed.add(output)
+            if spec.kind == "csv":
+                managed.add(output.with_suffix(".prn"))
+        for path in managed:
+            if any(parent in managed for parent in path.parents if parent != Path(".")):
+                raise ValueError("Managed run files cannot be parent directories of other files.")
 
-        execution = run_xyce_netlist(
-            xyce_path=xyce_path or find_xyce_executable(),
-            base_out_dir=base_out_dir,
-            netlist_content=self.netlist_content,
-            csv_name=_first_csv_output_path(self.output_specs),
-            run_name=run_name,
-            target_dir=target_dir,
-            keep_run_dir=True,
-            timeout=timeout,
-            output_paths=tuple(
-                path
-                for spec in self.output_specs
-                for path in (
-                    (spec.path, str(Path(spec.path).with_suffix(".prn")))
-                    if spec.kind == "csv" else (spec.path,)
-                )
-            ),
-        )
-        outputs = collect_output_artifacts(execution.run_dir, self.output_specs)
-        if not keep_run_dir:
-            _cleanup_project_artifacts(
-                execution,
-                self.output_specs,
-                remove_run_dir=execution.owns_run_dir,
+        if target_dir is not None:
+            run_dir = Path(target_dir).resolve()
+            owns_run_dir = False
+        else:
+            base = Path(base_out_dir).resolve()
+            if run_name is None:
+                base.mkdir(parents=True, exist_ok=True)
+                run_dir = Path(tempfile.mkdtemp(prefix="run-", dir=base))
+                owns_run_dir = True
+            else:
+                run_dir = base / run_name
+                owns_run_dir = not run_dir.exists()
+        run_dir.mkdir(parents=True, exist_ok=True)
+        managed_paths = {run_dir / path for path in managed}
+        for path in managed_paths:
+            if not path.resolve().is_relative_to(run_dir):
+                raise ValueError(f"Run target escapes run directory: {path}")
+            if path.exists() or path.is_symlink():
+                raise FileExistsError(f"Run target already exists: {path}. Choose a new run directory.")
+        for path in managed_paths:
+            path.parent.mkdir(parents=True, exist_ok=True)
+        netlist_path = run_dir / "circuit.cir"
+        with netlist_path.open("x", encoding="utf-8") as netlist_file:
+            netlist_file.write(self.netlist_content)
+        try:
+            execution = run_xyce(
+                [netlist_path.name], xyce_path=executable, cwd=run_dir, timeout=timeout,
             )
-        return XyceProjectResult(execution=execution, outputs=outputs)
+        except XyceRunError as exc:
+            exc.netlist_path = netlist_path
+            raise
+        if execution.returncode != 0:
+            raise XyceRunError(
+                f"Xyce failed (code {execution.returncode}).\n{execution.stdout}\n{execution.stderr}",
+                returncode=execution.returncode, stdout=execution.stdout,
+                stderr=execution.stderr, run_dir=run_dir, netlist_path=netlist_path,
+                solve_time_sec=execution.elapsed_sec, command=execution.command,
+            )
+        try:
+            outputs = collect_output_artifacts(run_dir, self.output_specs)
+        except Exception as exc:
+            raise XyceRunError(
+                f"Unable to load Xyce project outputs: {exc}",
+                returncode=execution.returncode, stdout=execution.stdout,
+                stderr=execution.stderr, run_dir=run_dir, netlist_path=netlist_path,
+                solve_time_sec=execution.elapsed_sec, command=execution.command, cause=exc,
+            ) from exc
+        result = XyceProjectResult(execution, outputs)
+        if not keep_run_dir:
+            if owns_run_dir:
+                shutil.rmtree(run_dir)
+            else:
+                for path in managed_paths:
+                    path.unlink(missing_ok=True)
+        return result
