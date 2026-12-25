@@ -1,5 +1,9 @@
-# Monte Carlo sweep interface
+# Caller-owned Monte Carlo sampling
 
-> Superseded in 2.0. See the [migration guide](../migration.md). The text below describes the 1.x decision.
+Sampling belongs to the caller because distributions, correlations and random
+streams are part of the experiment. Generated parameter points use the same
+independent sweep runner as other scans. Native Xyce randomization remains
+available through raw netlists.
 
-`XyceMonteCarloSweep` is a reproducible sampled parameter sweep that generates explicit `.PARAM` values from package-provided distributions and a deterministic seed, then executes each point through the same sweep runner used by `XyceParameterSweep`. It does not infer statistical correctness or emulate any native Xyce randomization features; native Monte Carlo netlists can still be run exactly through `XyceProject`.
+This replaces the package-owned 1.x distributions and Monte Carlo interface.
+See [sweep migration and replay guidance](../migration.md#independent-sweeps).

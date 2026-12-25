@@ -1,17 +1,13 @@
 # Public topology representation
 
-CircuitGraph.G exposes the NetworkX topology for inspection. A branch owns
-its sequence, but its element objects remain live until compilation. Changing
-a source affects the next solve. Each compiled body and solve result snapshots
-the circuit independently.
+The exposed NetworkX topology supports inspection without requiring callers to
+reconstruct circuit connectivity. Elements remain live until compilation;
+compiled bodies and results snapshot the circuit so later edits cannot change
+an existing solve.
 
-CircuitGraph.spice_directives is a tuple of ordered declarations. Use
-add_directive to append a declaration and compile_body().lines to inspect
-resolved text and node names.
-
-Internal node keys belong to the graph. Test the is_device and is_hidden
-attributes when inspecting a compiled topology. Native instance names
-belong to Xyce and can share a suffix across device families.
+Internal graph keys are opaque because compilation introduces nodes that have
+no user-level identity. Native instance names belong to Xyce and can share a
+suffix across device families.
 
 A native subcircuit may connect a terminal to ground internally. A capacitor
 may provide an edge without conducting at DC. Weak connectivity is therefore

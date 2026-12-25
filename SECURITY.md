@@ -7,6 +7,8 @@
 ## Reporting a Vulnerability
 
 Report suspected vulnerabilities through [GitHub private vulnerability reporting](https://github.com/xuctang/xyce-py/security/advisories/new).
+Do not disclose vulnerabilities, exploit details, or sensitive reproduction data
+in public issues, pull requests, or discussions.
 
 Please include:
 
@@ -15,12 +17,6 @@ Please include:
 - whether the issue involves raw netlists, generated netlists, output parsing,
   subprocess execution, or packaging;
 - a minimal reproduction when safe to share.
-
-Expected handling:
-
-- acknowledgement within 7 days;
-- initial assessment within 14 days;
-- coordinated fix, release, and advisory when the issue is confirmed.
 
 ## Scope
 

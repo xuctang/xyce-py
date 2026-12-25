@@ -1,5 +1,7 @@
-# XDM translator adapter
+# External XDM preprocessing
 
-> Superseded in 2.0. See the [migration guide](../migration.md). The text below describes the 1.x decision.
+XDM owns translation syntax and command-line semantics. Callers invoke XDM
+with its own tools before passing the translated netlist to Xyce-Py; a separate
+wrapper adapter does not add a simulator contract.
 
-`XdmTranslator` is an external-tool adapter for XDM translation workflows. Callers supply the exact XDM command arguments; `xyce-py` owns subprocess execution, structured failure reporting, working-directory validation, and optional expected-output validation. It does not parse XDM input formats or duplicate XDM command-line semantics.
+This replaces the 1.x XDM adapter. See [execution migration](../migration.md#execution).

@@ -1,9 +1,9 @@
 # Solver options interface
 
-`CircuitGraph.solver_params` is a package-to-options mapping that emits `.OPTIONS <package> key=value...` lines through `OptionsDirective`. `xyce-py` validates the Python-side mapping shape and directive tokens, but it does not maintain a catalog of valid Xyce option packages or option names.
+Xyce owns the option catalog and all unset defaults. The wrapper accepts
+caller-provided options without maintaining a second catalog of valid packages
+or option names.
 
-The compiler emits only caller-provided options, preserving their relative order.
-Xyce owns all unset defaults. The former unconditional `GMIN=1e-8` injection was
-removed because it changes low-current device behavior. `GMIN` has units of
-conductance (siemens); users who need that setting can explicitly pass
-`solver_params={"DEVICE": {"GMIN": "1e-8"}}`.
+The former unconditional GMIN injection changed low-current device behavior.
+Conductance settings must come from the caller's model, rather than a wrapper
+default. See [solver option migration](../migration.md#graphs-and-results).
