@@ -64,8 +64,11 @@ def test_missing_explicit_executable_does_not_fall_back(tmp_path):
 
 
 def test_native_launch_errors_propagate(tmp_path):
-    with pytest.raises(FileNotFoundError):
-        run_xyce([], xyce_path=sys.executable, cwd=tmp_path / "missing")
+    missing = tmp_path / "missing"
+    with pytest.raises(OSError) as native:
+        subprocess.run([sys.executable, "-V"], cwd=missing, check=True)
+    with pytest.raises(type(native.value)):
+        run_xyce(["-V"], xyce_path=sys.executable, cwd=missing)
 
 
 def test_direct_execution_rejects_string_arguments():
