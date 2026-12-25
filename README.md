@@ -5,7 +5,7 @@ Build a circuit in Python, run [Sandia Xyce](https://xyce.sandia.gov/), and insp
 ## Install
 
 Use Python 3.11 or newer. From a source checkout, run `python -m pip install .`.
-For a published release use `python -m pip install xyce-py`. See the [2.0 migration guide](docs/migration.md) for interface changes.
+For a published release use `python -m pip install xyce-py`. See the [2.0 migration guide](https://github.com/xuctang/xyce-py/blob/v2.0.0/docs/migration.md) for interface changes.
 
 ## Quick Start
 
@@ -72,7 +72,7 @@ Use `precision` for waveform digits and `MEASDGT` for measurement digits. Omitti
 
 Use TIME for physical time. A row index selects a sample on Xyce's adaptive grid. Graph simulations load declared outputs before cleaning successful temporary runs. Pass `keep_run_dir=True` to retain the files. Projects and sweeps retain successful runs by default. With cleanup enabled, only private temporary directories are removed recursively. Named and caller-supplied directories keep unrelated files, including unlisted solver output. On failure, inspect `XyceRunError.run_dir`, stdout and stderr. An enclosing temporary directory still has its own lifetime.
 
-Graph measurements load all numbered reports before cleanup, including those produced by a step inside an include file. With multiple reports, select one by its original step number, for example `result.measurements("measurements[2]")`. To inspect every crossing in a continuous measurement file, use `parse_measurement_records(text)`. See the [migration guide](docs/migration.md) for explicit output selection.
+Graph measurements load all numbered reports before cleanup, including those produced by a step inside an include file. With multiple reports, select one by its original step number, for example `result.measurements("measurements[2]")`. To inspect every crossing in a continuous measurement file, use `parse_measurement_records(text)`. See the [migration guide](https://github.com/xuctang/xyce-py/blob/v2.0.0/docs/migration.md) for explicit output selection.
 
 ## Existing files and advanced analyses
 
@@ -80,4 +80,4 @@ Use `run_xyce(["physical.cir"], cwd=stage_dir)` to keep the deck name, relative 
 
 From the shell, run `xyce-py run model.cir --csv-output waves wave.csv` for a deck that prints to wave.csv. Use `xyce-py run --help` for text and optional output flags.
 
-[Examples](examples/README.md) · [API reference](docs/api-reference.md) · [Analysis choices](docs/capability-matrix.md) · [Migration](docs/migration.md) · [Contributing](CONTRIBUTING.md)
+[Examples](https://github.com/xuctang/xyce-py/blob/v2.0.0/examples/README.md) · [API reference](https://github.com/xuctang/xyce-py/blob/v2.0.0/docs/api-reference.md) · [Analysis choices](https://github.com/xuctang/xyce-py/blob/v2.0.0/docs/capability-matrix.md) · [Migration](https://github.com/xuctang/xyce-py/blob/v2.0.0/docs/migration.md) · [Contributing](https://github.com/xuctang/xyce-py/blob/v2.0.0/CONTRIBUTING.md)

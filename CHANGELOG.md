@@ -16,6 +16,8 @@ See [Migrating from 1.x](docs/migration.md) for API replacements and numerical s
 - Use `precision` on graph simulations for waveform digits. DC sources accept native expressions. Numeric scalars render consistently across circuit and parameter declarations.
 - Inspect internal node attributes instead of generated keys. Call `validate_connectivity()` for a structural check. Native connections may complete the circuit.
 - Give each managed print a separate destination. Use a native directive for non-CSV formats. Waveform loading rejects malformed numeric data.
+- Check parameter names in the assembled circuit scope. Ordinary and continuous measurements in the same analysis share a namespace.
+- Protect existing numbered reports even when reading a subset. Cleanup of named runs keeps unrelated files and nested runs.
 
 ## 1.0.1 - 2026-07-07
 
