@@ -4,8 +4,10 @@ Build a circuit in Python, run [Sandia Xyce](https://xyce.sandia.gov/), and insp
 
 ## Install
 
-Use Python 3.11 or newer. From a source checkout, run `python -m pip install .`.
-For a published release use `python -m pip install xyce-py`. See the [2.0 migration guide](https://github.com/xuctang/xyce-py/blob/v2.0.0/docs/migration.md) for interface changes.
+Use Python 3.11 or newer. These examples use the 2.x API.
+
+- From the `v2` checkout, run `python -m pip install .` at the repository root. The local guides are in `docs/` and the notebooks in `examples/`.
+- For a published 2.x release, run `python -m pip install "xyce-py>=2,<3"`. See the [2.0 migration guide](https://github.com/xuctang/xyce-py/blob/v2.0.0/docs/migration.md) for interface changes.
 
 ## Quick Start
 

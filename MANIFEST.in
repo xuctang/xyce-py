@@ -1,28 +1,13 @@
-include CODE_OF_CONDUCT.md
-include CHANGELOG.md
-include CITATION.cff
-include CONTRIBUTING.md
-include pytest.ini
-include SECURITY.md
+# Setuptools may seed the file list from a previous source distribution.
+# Rebuild it from the package, its metadata and the public supporting files.
+global-exclude *
 
-graft constraints
-graft docs
+include pyproject.toml MANIFEST.in LICENSE README.md
+include CHANGELOG.md CITATION.cff CODE_OF_CONDUCT.md CONTRIBUTING.md SECURITY.md
+include pytest.ini constraints/runtime-min.txt
+include docs/*.md docs/adr/*.md docs/generate_reference.py
 exclude docs/release.md
-graft examples
-graft tests
-
-
-prune .github
-prune .hypothesis
-prune .pkg-venv
-prune .pytest_cache
-prune .venv
-prune _xyce_runs
-prune build
-prune dist
-
-global-exclude .DS_Store
-global-exclude .coverage
-global-exclude *.py[cod]
-global-exclude __pycache__
-global-exclude __pycache__/*
+include examples/README.md examples/*.ipynb
+recursive-include tests *.py
+recursive-include src/xyce_py *.py py.typed
+include src/xyce_py.egg-info/PKG-INFO src/xyce_py.egg-info/*.txt

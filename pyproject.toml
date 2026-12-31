@@ -26,7 +26,7 @@ dependencies = [
 [project.urls]
 Repository = "https://github.com/xuctang/xyce-py"
 Issues = "https://github.com/xuctang/xyce-py/issues"
-Documentation = "https://github.com/xuctang/xyce-py#readme"
+Documentation = "https://github.com/xuctang/xyce-py/tree/v2.0.0#readme"
 
 [project.scripts]
 xyce-py = "xyce_py.cli:main"
