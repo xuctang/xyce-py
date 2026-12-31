@@ -8,7 +8,7 @@ version = "2.0.0"
 authors = [
   { name = "Xuchang Tang" },
 ]
-description = "A generic, NetworkX-driven Python wrapper for the Sandia Xyce circuit simulation engine."
+description = "Build circuits in Python, run Xyce netlists, and load waveforms and measurements."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"

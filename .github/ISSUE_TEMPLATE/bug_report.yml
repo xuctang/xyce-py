@@ -14,22 +14,15 @@ body:
     id: reproduce
     attributes:
       label: Reproduction
-      description: Provide the smallest Python snippet or netlist that reproduces the issue.
-      render: python
-    validations:
-      required: true
+      description: Share the smallest public example or steps that reproduce the issue. Remove private paths and circuit data.
   - type: input
     id: versions
     attributes:
       label: Versions
       description: Include xyce-py, Python, NetworkX, Pandas, and Xyce versions when relevant.
-    validations:
-      required: true
   - type: textarea
     id: logs
     attributes:
       label: Error output
-      description: Include traceback, Xyce stdout/stderr, or failing command output.
+      description: Include relevant traceback or Xyce output after removing personal and sensitive information.
       render: text
-    validations:
-      required: false

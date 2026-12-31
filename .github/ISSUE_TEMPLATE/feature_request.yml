@@ -14,13 +14,9 @@ body:
     id: interface
     attributes:
       label: Proposed interface
-      description: Show the Python API, netlist text, or output contract you expect.
-    validations:
-      required: true
+      description: If you have a design in mind, show the Python API, netlist text, or output you expect.
   - type: textarea
     id: constraints
     attributes:
       label: Constraints
       description: Note compatibility, Xyce-version, output, or validation constraints.
-    validations:
-      required: false
