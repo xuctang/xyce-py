@@ -328,7 +328,9 @@ Evidence from a completed process, including nonzero normal exits.
 
 `XyceProject(name, netlist_content, output_specs=())`
 
-A complete native netlist and the files to load after successful execution.
+A native netlist and the files to load after successful execution.
+
+Xyce parses the supplied text as written, including decks ending at EOF.
 
 - `XyceProject.from_file(path, *, output_specs=(), name=None)`
   Read netlist text; execution writes a new copy in the run directory.

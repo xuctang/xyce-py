@@ -160,7 +160,10 @@ class XyceParameterSweep:
         validate_timeout(timeout)
         source = self.project
         existing = existing_param_names(source.netlist_content)
-        title, newline, body = re.split(r"(\r\n?|\n)", source.netlist_content, maxsplit=1)
+        parts = re.split(r"(\r\n?|\n)", source.netlist_content, maxsplit=1)
+        if len(parts) == 1:
+            raise ValueError("A sweep needs a separate netlist title line for parameter insertion.")
+        title, newline, body = parts
 
         def execute(index: int, point: tuple[ParameterDirective, ...]) -> SweepRunResult:
             name = f"{run_name or source.name}_{index:04d}"

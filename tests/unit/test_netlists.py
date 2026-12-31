@@ -26,8 +26,8 @@ def install_solver(monkeypatch, *, files=None, returncode=0, content=NETLIST):
     return calls
 
 
-@pytest.mark.parametrize("text", ["", "   ", "* .END\n", ".SUBCKT a 1\n.ENDS\n"])
-def test_project_requires_complete_native_netlist(text):
+@pytest.mark.parametrize("text", ["", "   "])
+def test_project_requires_nonempty_netlist(text):
     with pytest.raises(ValueError):
         XyceProject("native", text)
 
@@ -213,11 +213,24 @@ def test_default_runs_use_distinct_directories(monkeypatch, tmp_path):
     assert first.run_dir != second.run_dir
 
 
-def test_native_end_requires_active_top_level_statement():
-    for text in [".END\n", "* native\n  .END\n", "* native\n.SUBCKT x a\n.END\n.ENDS\n"]:
-        with pytest.raises(ValueError, match="END"):
-            XyceProject("native", text)
-    XyceProject("native", "* native\n.end; comment\n")
+@pytest.mark.parametrize("prefix", [".END\n", "* native\n  .END\n", "* native\n.SUBCKT x a\n.END\n.ENDS\n"])
+def test_only_active_top_level_end_stops_report_protection(prefix, tmp_path, monkeypatch):
+    existing = tmp_path / "circuit.cir.mt0"
+    existing.write_text("prior")
+    measure = ".MEAS TRAN peak MAX V(1)"
+    calls = install_solver(monkeypatch)
+    with pytest.raises(FileExistsError):
+        XyceProject("native", prefix + measure).run(xyce_path=sys.executable, target_dir=tmp_path)
+    assert not calls and existing.read_text() == "prior"
+
+
+def test_ignored_measurement_after_end_does_not_block_run(tmp_path, monkeypatch):
+    text = "* native\n.OP\n.end; comment\n.MEAS TRAN peak MAX V(1)"
+    existing = tmp_path / "circuit.cir.mt0"
+    existing.write_text("prior")
+    install_solver(monkeypatch, content=text)
+    XyceProject("native", text).run(xyce_path=sys.executable, target_dir=tmp_path, keep_run_dir=False)
+    assert existing.read_text() == "prior"
 
 
 def test_named_run_rejects_external_alias_before_creating_directories(monkeypatch, tmp_path):

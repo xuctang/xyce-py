@@ -140,11 +140,10 @@ def test_sweep_checks_top_level_assignments_before_launch(assignment):
         next(XyceParameterSweep(project, [{"b": 8}]).iter_runs(xyce_path="missing-solver"))
 
 
-def test_project_end_is_a_statement_in_top_level_scope():
-    XyceProject("ok", "* title\n.OP\n.end; trailing comment")
-    for content in [".END\n.OP", "title\n   .END", "title\n.SUBCKT local a b\n.END\n.ENDS"]:
-        with pytest.raises(ValueError, match="END"):
-            XyceProject("bad", content)
+def test_sweep_requires_a_separate_title_before_inserting_parameters():
+    project = XyceProject("title", "* title only")
+    with pytest.raises(ValueError, match="title"):
+        next(XyceParameterSweep(project, [{"R": 1}]).iter_runs())
 
 
 def test_fragment_cannot_terminate_composition_early():

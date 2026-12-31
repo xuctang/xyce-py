@@ -239,16 +239,14 @@ def measurement_report(mode: str, name: str) -> tuple[str, str] | None:
     return "measurements", f"circuit.cir.{suffix}"
 
 
-def project_measurement_prefixes(content: str) -> tuple[str, ...]:
-    """Collect local report writers in the same pass that checks the deck terminator."""
-    prefixes: dict[str, None] = {}
+def project_measurement_prefixes(content: str) -> set[str]:
+    """Collect local report writers through the first top-level .END or EOF."""
+    prefixes = set()
     for key, text in _top_level(islice(content.splitlines(), 1, None)):
-        if key == ".END":
-            return tuple(prefixes)
         declaration = measurement_declaration(key, text)
         if declaration and (report := measurement_report(*declaration)):
-            prefixes[report[1]] = None
-    raise ValueError("netlist_content must contain a top-level '.END' line.")
+            prefixes.add(report[1])
+    return prefixes
 
 
 def validate_directive_text(value: object) -> str:

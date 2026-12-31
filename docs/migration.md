@@ -27,6 +27,8 @@ Numeric arguments represent values. Use strings for native expressions, includin
 
 ## Composing a deck
 
+Raw projects preserve the supplied text, including decks ending at EOF. Xyce determines whether the deck is valid. Graph compilation adds one final `.END`, so leave it out of graph fragments.
+
 - Parameter scope follows the assembled deck. You can open a subcircuit, call `add_parameter`, close the subcircuit and use the same name at top level. Check for conflicting top-level names when compiling or appending an analysis to a body.
 - A continuous measurement such as `TRAN_CONT` and an ordinary `TRAN` measurement share a name space. Use different names for different declarations. Repeated events from one declaration remain valid. The compiler checks local top-level declarations involving a managed name, including native `.MEAS` and `.MEASURE` lines. Xyce resolves includes.
 - Use one unquoted Xyce filename token for `PrintDirective.file`. Put output controls in the directive fields and keep comments out of option values. For native syntax use a raw directive and declare the file separately. A text reader can still refer to a path containing spaces.

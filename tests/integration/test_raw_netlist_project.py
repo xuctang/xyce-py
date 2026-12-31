@@ -8,7 +8,8 @@ from xyce_py import OutputSpec, XyceProject, run_xyce
 pytestmark = pytest.mark.xyce
 
 
-def test_raw_netlist_project_runs_exact_netlist_with_real_xyce(tmp_path, xyce_path_or_skip):
+@pytest.mark.parametrize("ending", ["\n.END\n", ""])
+def test_raw_netlist_project_runs_exact_netlist_with_real_xyce(tmp_path, xyce_path_or_skip, ending):
     project = XyceProject(
         "raw-voltage-divider",
         """* raw voltage divider
@@ -16,14 +17,13 @@ V1 1 0 DC 10
 R1 1 2 1000
 R2 2 0 1000
 .OP
-.PRINT DC FORMAT=CSV FILE=raw.csv V(1) V(2)
-.END
-""",
+.PRINT DC FORMAT=CSV FILE=raw.csv V(1) V(2)""" + ending,
         output_specs=(OutputSpec.csv("waveforms", "raw.csv"),),
     )
 
     result = project.run(xyce_path=xyce_path_or_skip, base_out_dir=tmp_path)
 
+    assert result.netlist_path.read_bytes() == project.netlist_content.encode()
     frame = result.outputs["waveforms"].frame
     assert len(frame) == 1
     assert frame.iloc[0]["V(1)"] == pytest.approx(10.0, abs=1e-4)

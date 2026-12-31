@@ -177,7 +177,10 @@ class XyceProjectResult:
 
 @dataclass(frozen=True)
 class XyceProject:
-    """A complete native netlist and the files to load after successful execution."""
+    """A native netlist and the files to load after successful execution.
+
+    Xyce parses the supplied text as written, including decks ending at EOF.
+    """
 
     name: str
     netlist_content: str
@@ -188,7 +191,7 @@ class XyceProject:
     def __post_init__(self) -> None:
         name = _validate_non_empty_string(self.name, "name")
         content = _validate_non_empty_string(self.netlist_content, "netlist_content")
-        reports = set(project_measurement_prefixes(content))
+        reports = project_measurement_prefixes(content)
         specs = normalize_output_specs(self.output_specs, defer_aliases=True)
         reports.update(spec.prefix for spec in specs if isinstance(spec, _AutoMeasurement))
         object.__setattr__(self, "_measurement_families", tuple(sorted(reports)))
@@ -198,7 +201,7 @@ class XyceProject:
 
     def _with_parameters(self, name: str, title: str, newline: str, body: str,
                          parameters: tuple[ParameterDirective, ...]) -> XyceProject:
-        # Inserting single-line parameters cannot change the validated END or outputs.
+        # Single-line parameters after the title leave the project's output declarations intact.
         content = newline.join((title, *(item.to_spice() for item in parameters), body))
         point = copy(self)
         object.__setattr__(point, "name", name)
