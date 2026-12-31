@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
+from itertools import islice
 from numbers import Real
 import re
 from typing import Union
@@ -241,7 +242,7 @@ def measurement_report(mode: str, name: str) -> tuple[str, str] | None:
 def project_measurement_prefixes(content: str) -> tuple[str, ...]:
     """Collect local report writers in the same pass that checks the deck terminator."""
     prefixes: dict[str, None] = {}
-    for key, text in _top_level(content.splitlines()[1:]):
+    for key, text in _top_level(islice(content.splitlines(), 1, None)):
         if key == ".END":
             return tuple(prefixes)
         declaration = measurement_declaration(key, text)
@@ -316,7 +317,7 @@ def _declarations(
 
 
 def existing_param_names(netlist_content: str) -> set[str]:
-    return _declarations(netlist_content.splitlines()[1:], set(), fragment=False)
+    return _declarations(islice(netlist_content.splitlines(), 1, None), set(), fragment=False)
 
 
 def validate_directive_blocks(

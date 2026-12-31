@@ -83,7 +83,7 @@ def _write_input(
 
     # Exclusive creates expose case and Unicode aliases on the actual volume.
     with ExitStack() as rollback:
-        handle = netlist_path.open("x", encoding="utf-8")
+        handle = netlist_path.open("x", encoding="utf-8", newline="")
         rollback.callback(netlist_path.unlink)
         with handle, ExitStack() as probes:
             outputs = paths - {netlist_path}
@@ -195,13 +195,13 @@ class XyceProject:
         object.__setattr__(self, "netlist_content", content)
         object.__setattr__(self, "output_specs", specs)
 
-    def _with_parameters(self, name: str, title: str, body: str,
+    def _with_parameters(self, name: str, title: str, newline: str, body: str,
                          parameters: tuple[ParameterDirective, ...]) -> XyceProject:
         # Inserting single-line parameters cannot change the validated END or outputs.
-        declarations = "".join(item.to_spice() + "\n" for item in parameters)
+        content = newline.join((title, *(item.to_spice() for item in parameters), body))
         point = copy(self)
         object.__setattr__(point, "name", name)
-        object.__setattr__(point, "netlist_content", title + declarations + body)
+        object.__setattr__(point, "netlist_content", content)
         return point
 
     @classmethod
@@ -218,8 +218,8 @@ class XyceProject:
         must retain their original directory context.
         """
         path = Path(path)
-        return cls(name if name is not None else path.stem,
-                   path.read_text(encoding="utf-8"), tuple(output_specs))
+        with path.open(encoding="utf-8", newline="") as source:
+            return cls(name if name is not None else path.stem, source.read(), tuple(output_specs))
 
     def run(
         self,

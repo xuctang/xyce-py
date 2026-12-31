@@ -55,6 +55,8 @@ When cleaning a successful run, Xyce-Py removes private temporary directories re
 
 Replace `SweepParameter` with `XyceParameterSweep.from_product(project, {"R": [100, 200]})` or pass an iterable of mappings directly. Read `run.index` and `run.parameters` instead of `SweepPoint`. Use `iter_runs(max_workers=2)` to consume in order, or `run().runs` to collect. A failed point retains its error and raises it on .result access. Keep original indices if filtering. Supply a fresh generator to repeat a one-shot input.
 
+For large scans, use `iter_runs(keep_run_dirs=False)` and process each outcome as it arrives. This bounds the number of live tables and removes successful private run directories after loading the declared files. Keep the default if you need the original CSV tokens, undeclared outputs or a copy of each deck. Input line endings are preserved when inserting the parameter declarations.
+
 A normal `runs.close()` waits for active points. An interrupt raised while the generator is running stops its solver processes. If the interrupt occurs while you are processing a yielded point, forward it to the suspended generator to stop the remaining work and propagate the interrupt.
 
 ```python

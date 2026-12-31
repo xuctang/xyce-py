@@ -39,7 +39,7 @@ def test_from_file_reads_exact_text_and_owns_output_sequence(tmp_path):
     project = XyceProject.from_file(path, output_specs=iter(specs))
     specs.clear()
     assert project.name == "physical"
-    assert project.netlist_content == NETLIST
+    assert project.netlist_content.encode() == path.read_bytes()
     assert len(project.output_specs) == 1
 
 

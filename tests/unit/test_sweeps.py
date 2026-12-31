@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from xyce_py import XyceParameterSweep, XyceProject, XyceRunError
+from xyce_py import XyceParameterSweep, XyceParameterSweepResult, XyceProject, XyceRunError
 
 pytestmark = pytest.mark.unit
 
@@ -123,13 +123,45 @@ def test_invalid_point_fails_before_solver(monkeypatch, point):
 
 
 @pytest.mark.parametrize("kwargs", [dict(timeout=float("inf")), dict(max_workers=0), dict(max_workers=True),
-                                    dict(keep_run_dirs="yes"), dict(run_name=" ")])
+                                    dict(keep_run_dirs="yes"), dict(run_name=" "), dict(run_name="../batch"),
+                                    dict(run_name="C:/batch")])
 def test_invalid_run_controls_fail_before_consuming_points(kwargs):
     def points():
         pytest.fail("invalid controls must not consume input")
         yield {}
     with pytest.raises((TypeError, ValueError)):
         XyceParameterSweep(XyceProject("divider", NETLIST), points()).run(**kwargs)
+
+
+def test_lookup_uses_original_indices_after_filtering_and_reordering(monkeypatch):
+    monkeypatch.setattr(XyceProject, "run", lambda self, **kwargs: self)
+    sweep = XyceParameterSweep.from_product(XyceProject("divider", NETLIST), {"R": range(1, 5)})
+    result = sweep.run()
+    subset = XyceParameterSweepResult(result.name, result.runs[::-2])
+    assert subset.run(3) is result.runs[3]
+    assert subset.run(1) is result.runs[1]
+    with pytest.raises(KeyError):
+        subset.run(0)
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n", "\r"])
+def test_file_and_sweep_preserve_deck_line_endings(newline, tmp_path, monkeypatch):
+    import sys
+    from xyce_py import XyceProcessResult
+
+    source = tmp_path / "sample.cir"
+    original = NETLIST.replace("\n", newline).encode()
+    source.write_bytes(original)
+    project = XyceProject.from_file(source)
+    assert project.netlist_content.encode() == original
+
+    def execute(args, *, cwd, **kwargs):
+        expected = original.replace(b"V1", b".PARAM R=100" + newline.encode() + b"V1")
+        assert (cwd / "circuit.cir").read_bytes() == expected
+        return XyceProcessResult((), cwd, 0, "", "", 0)
+
+    monkeypatch.setattr("xyce_py.netlists.run_xyce", execute)
+    XyceParameterSweep(project, [{"R": 100}]).run(xyce_path=sys.executable, base_out_dir=tmp_path)
 
 
 def test_failed_point_pickle_preserves_error_and_parameters(monkeypatch):

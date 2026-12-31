@@ -6,12 +6,13 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from itertools import product
 from pathlib import Path
+import re
 from types import MappingProxyType
 
 from ._subprocess import SweepProcesses, active_sweep
 from ._validation import owned_items
-from ._validation import validate_non_empty_string as _validate_non_empty_string
 from .directives import DirectiveValue, ParameterDirective, existing_param_names
+from .outputs import validate_relative_output_path
 from .netlists import XyceProject, XyceProjectResult
 from .engine import XyceRunError, validate_timeout
 
@@ -87,6 +88,9 @@ class XyceParameterSweepResult:
     def run(self, index: int) -> SweepRunResult:
         """Look up an outcome by its original point index."""
         index = _validate_sweep_index(index)
+        # Collected runs are dense. A caller can also retain a reordered subset.
+        if index < len(self.runs) and self.runs[index].index == index:
+            return self.runs[index]
         for outcome in self.runs:
             if outcome.index == index:
                 return outcome
@@ -149,21 +153,19 @@ class XyceParameterSweep:
         if max_workers < 1:
             raise ValueError("max_workers must be positive.")
         if run_name is not None:
-            run_name = _validate_non_empty_string(run_name, "run_name")
+            run_name = validate_relative_output_path(run_name, "run_name")
         if not isinstance(keep_run_dirs, bool):
             raise TypeError("keep_run_dirs must be a boolean.")
 
         validate_timeout(timeout)
         source = self.project
         existing = existing_param_names(source.netlist_content)
-        lines = source.netlist_content.splitlines(keepends=True)
-        title = lines[0].rstrip("\r\n") + "\n"
-        body = "".join(lines[1:])
+        title, newline, body = re.split(r"(\r\n?|\n)", source.netlist_content, maxsplit=1)
 
         def execute(index: int, point: tuple[ParameterDirective, ...]) -> SweepRunResult:
             name = f"{run_name or source.name}_{index:04d}"
             parameters = {item.name: str(item.value) for item in point}
-            project = source._with_parameters(name, title, body, point)
+            project = source._with_parameters(name, title, newline, body, point)
             try:
                 result = project.run(xyce_path=xyce_path, base_out_dir=base_out_dir,
                                      run_name=name if run_name is not None else None,
