@@ -49,7 +49,7 @@ def test_project_without_csv_does_not_invent_output(monkeypatch, tmp_path):
     assert dict(result.outputs) == {}
     assert result.netlist_path.read_text() == NETLIST
     assert result.stdout == "out" and result.stderr == "err"
-    assert result.solve_time_sec == 0.25
+    assert result.elapsed_sec == 0.25
     assert calls[0][0] == ["circuit.cir"]
     assert calls[0][3] == 2
 
@@ -126,7 +126,7 @@ def test_parse_failure_keeps_success_exit_code_logs_and_original_cause(monkeypat
     error = caught.value
     assert error.returncode == 0
     assert error.stdout == "out" and error.stderr == "err"
-    assert error.solve_time_sec == 0.25
+    assert error.elapsed_sec == 0.25
     assert isinstance(error.__cause__, FileNotFoundError)
     assert error.cause is error.__cause__
     assert error.netlist_path.exists()
@@ -173,6 +173,13 @@ def test_explicit_relative_executable_resolves_before_directory_changes(monkeypa
     result = XyceProject("native", NETLIST).run(xyce_path="./bin/Xyce", base_out_dir="runs")
     assert result.stdout == "native output"
     assert result.execution.command[0] == str(exe)
+
+
+def test_conflicting_run_destinations_fail_before_creating_files(tmp_path):
+    with pytest.raises(ValueError, match="run_name.*target_dir"):
+        XyceProject("native", NETLIST).run(
+            xyce_path=sys.executable, run_name="nested", target_dir=tmp_path / "exact")
+    assert not list(tmp_path.iterdir())
 
 
 def test_invalid_executable_fails_before_creating_run_directory(tmp_path):

@@ -2,6 +2,7 @@
 
 import inspect
 from pathlib import Path
+from textwrap import indent
 
 import xyce_py
 
@@ -35,7 +36,7 @@ def render():
                 if owner.__module__.startswith("xyce_py") and (callable(member) or isinstance(member, property)):
                     lines.append(f"- `{name}.{key}{signature(member)}`")
                     if member.__doc__:
-                        lines.append("  " + inspect.cleandoc(member.__doc__))
+                        lines.append(indent(inspect.cleandoc(member.__doc__), "  "))
             lines.append("")
     return "\n".join(line.rstrip() for line in lines).rstrip() + "\n"
 

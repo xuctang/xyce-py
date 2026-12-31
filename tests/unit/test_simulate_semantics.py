@@ -76,7 +76,7 @@ def test_simulation_uses_project_and_loads_declared_waveforms(graph, command, pr
     assert result.waveforms.iloc[0].tolist() == [10, 5]
     assert result.stdout.strip() == "solver stdout"
     assert result.stderr.strip() == "solver stderr"
-    assert result.solve_time_sec >= 0
+    assert result.elapsed_sec == result.project_result.execution.elapsed_sec
     assert not result.run_dir.exists()
     assert result.output("waveforms").frame is result.waveforms
 

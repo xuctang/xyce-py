@@ -49,7 +49,9 @@ Replace `XyceFeatureConfig`, analysis, model, directive and device specs with or
 
 Replace `run_xyce_netlist` and `XyceExecutionResult` with `XyceProject.run()` for managed files. For existing files replace `XyceWorkflowSpec`, `XyceWorkflowResult` and `XyceWorkflowError` with `run_xyce(args, xyce_path=exe, cwd=directory)`. The argument list excludes the executable. A completed process returns `XyceProcessResult` even for a nonzero exit. Launch errors are OS errors. A timeout raises `XyceRunError`. Projects also raise it for nonzero exits and missing or malformed required waveforms. Successful process exit alone does not certify a physical result.
 
-When cleaning a successful run, Xyce-Py removes private temporary directories recursively. In a named or caller-supplied directory, cleanup leaves unlisted files and other runs intact. An explicit selection of measurement steps limits what you read. Existing reports in the same known writer family still block execution, including after rebuilding a project from its netlist and output specifications. Use isolated directories for native decks whose includes or other commands write additional files.
+Use `elapsed_sec` in place of `solve_time_sec` on results, run errors and CLI JSON. It measures elapsed process time, including launch, and excludes loading the output files. A project can have several outputs. Inspect the named artifacts on success or the retained run directory and error cause on failure.
+
+Choose `run_name` under `base_out_dir` or supply an exact `target_dir`. When cleaning a successful run, Xyce-Py removes private temporary directories recursively. In a named or caller-supplied directory, cleanup leaves unlisted files and other runs intact. An explicit selection of measurement steps limits what you read. Existing reports in the same known writer family still block execution, including after rebuilding a project from its netlist and output specifications. Use isolated directories for native decks whose includes or other commands write additional files.
 
 ## Independent sweeps
 

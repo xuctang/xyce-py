@@ -11,6 +11,7 @@ See [Migrating from 1.x](docs/migration.md) for API replacements and numerical s
 - Parse differential and AC voltage headers, check waveform widths and share each loaded CSV across aliases.
 - Leave GMIN to Xyce unless supplied by the model. To reproduce the previous graph setting, pass solver_params={"DEVICE": {"GMIN": "1e-8"}} explicitly.
 - Stream or collect independent parameter mappings with optional bounded concurrency. Supply sampled points from the caller.
+- Read process wall time as `elapsed_sec` in Python and CLI JSON. Choose a named run or an exact destination directory.
 - Consolidate feature builders, preprocessing adapters and legacy signatures. Python 3.11 or newer is required.
 - Select graph measurements by analysis and preserve numbered reports across cleanup. Read repeated continuous events with `parse_measurement_records`.
 - Use `precision` on graph simulations for waveform digits. DC sources accept native expressions. Numeric scalars render consistently across circuit and parameter declarations.

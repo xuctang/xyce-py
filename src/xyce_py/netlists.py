@@ -152,7 +152,8 @@ class XyceProjectResult:
         return self.execution.stderr
 
     @property
-    def solve_time_sec(self) -> float:
+    def elapsed_sec(self) -> float:
+        """Wall time in seconds for the Xyce process, excluding output loading."""
         return self.execution.elapsed_sec
 
     def output(self, name: str) -> OutputArtifact:
@@ -233,11 +234,14 @@ class XyceProject:
     ) -> XyceProjectResult:
         """Run in an isolated directory, load declared outputs, then optionally clean.
 
+        Use run_name under base_out_dir or supply an exact target_dir.
         Failed runs retain their files. Only private temporary directories are
         removed recursively. Named runs retain undeclared files and remove
         only empty directories they created. Caller directories are retained.
         """
         if run_name is not None:
+            if target_dir is not None:
+                raise ValueError("Choose either run_name under base_out_dir or an exact target_dir.")
             run_name = validate_relative_output_path(run_name, "run_name")
         if not isinstance(keep_run_dir, bool):
             raise TypeError("keep_run_dir must be a boolean.")
@@ -265,7 +269,7 @@ class XyceProject:
                 f"Xyce failed (code {execution.returncode}).\n{execution.stdout}\n{execution.stderr}",
                 returncode=execution.returncode, stdout=execution.stdout,
                 stderr=execution.stderr, run_dir=run_dir, netlist_path=netlist_path,
-                solve_time_sec=execution.elapsed_sec, command=execution.command,
+                elapsed_sec=execution.elapsed_sec, command=execution.command,
             )
         try:
             outputs = collect_output_artifacts(run_dir, readers)
@@ -274,7 +278,7 @@ class XyceProject:
                 f"Unable to load Xyce project outputs: {exc}",
                 returncode=execution.returncode, stdout=execution.stdout,
                 stderr=execution.stderr, run_dir=run_dir, netlist_path=netlist_path,
-                solve_time_sec=execution.elapsed_sec, command=execution.command, cause=exc,
+                elapsed_sec=execution.elapsed_sec, command=execution.command, cause=exc,
             ) from exc
         result = XyceProjectResult(execution, outputs)
         if not keep_run_dir:

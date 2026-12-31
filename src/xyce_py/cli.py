@@ -11,29 +11,13 @@ from .netlists import XyceProject, XyceProjectResult
 from .outputs import OutputArtifact, OutputSpec
 
 
-def _extend_output_specs(
-    output_specs: list[OutputSpec],
-    entries: list[list[str]],
-    *,
-    kind: str,
-    required: bool,
-) -> None:
-    for name, path in entries:
-        if kind == "csv":
-            output_specs.append(OutputSpec.csv(name, path, required=required))
-        elif kind == "text":
-            output_specs.append(OutputSpec.text(name, path, required=required))
-        else:
-            raise ValueError("kind must be exactly 'csv' or 'text'.")
-
-
 def _build_output_specs(args: argparse.Namespace) -> tuple[OutputSpec, ...]:
-    output_specs: list[OutputSpec] = []
-    _extend_output_specs(output_specs, args.csv_output, kind="csv", required=True)
-    _extend_output_specs(output_specs, args.text_output, kind="text", required=True)
-    _extend_output_specs(output_specs, args.optional_csv_output, kind="csv", required=False)
-    _extend_output_specs(output_specs, args.optional_text_output, kind="text", required=False)
-    return tuple(output_specs)
+    return (
+        *(OutputSpec.csv(name, path) for name, path in args.csv_output),
+        *(OutputSpec.text(name, path) for name, path in args.text_output),
+        *(OutputSpec.csv(name, path, required=False) for name, path in args.optional_csv_output),
+        *(OutputSpec.text(name, path, required=False) for name, path in args.optional_text_output),
+    )
 
 
 def _summarize_output(artifact: OutputArtifact) -> dict[str, object]:
@@ -60,7 +44,7 @@ def _summarize_result(project: XyceProject, result: XyceProjectResult) -> dict[s
         },
         "project": project.name,
         "run_dir": str(result.run_dir),
-        "solve_time_sec": result.solve_time_sec,
+        "elapsed_sec": result.elapsed_sec,
         "stderr": result.stderr,
         "stdout": result.stdout,
     }
@@ -93,8 +77,9 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument("--name", help="Project name. Defaults to the netlist file stem.")
     run_parser.add_argument("--xyce-path", help="Path to the Xyce executable. Defaults to auto-detection.")
     run_parser.add_argument("--base-out-dir", default="_xyce_runs", help="Base output directory.")
-    run_parser.add_argument("--run-name", help="Run directory name under --base-out-dir.")
-    run_parser.add_argument("--target-dir", type=Path, help="Exact run directory. Overrides --base-out-dir.")
+    destination = run_parser.add_mutually_exclusive_group()
+    destination.add_argument("--run-name", help="Run directory name under --base-out-dir.")
+    destination.add_argument("--target-dir", type=Path, help="Exact run directory. Overrides --base-out-dir.")
     run_parser.add_argument("--timeout", type=float, help="Optional Xyce subprocess timeout in seconds.")
     run_parser.add_argument(
         "--discard-run-dir",

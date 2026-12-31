@@ -50,6 +50,7 @@ R2 2 0 1000
     payload = json.loads(completed.stdout)
 
     assert payload["project"] == "divider"
+    assert payload["elapsed_sec"] >= 0
     assert payload["run_dir"] == str(tmp_path / "run")
     assert payload["outputs"]["waveforms"]["exists"] is True
     assert payload["outputs"]["waveforms"]["rows"] == 1

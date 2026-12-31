@@ -82,8 +82,7 @@ class XyceRunError(RuntimeError):
         stderr: str = "",
         run_dir: Path | None = None,
         netlist_path: Path | None = None,
-        csv_path: Path | None = None,
-        solve_time_sec: float | None = None,
+        elapsed_sec: float | None = None,
         command: tuple[str, ...] = (),
         cause: Exception | None = None,
     ) -> None:
@@ -93,9 +92,7 @@ class XyceRunError(RuntimeError):
         self.stderr = stderr
         self.run_dir = run_dir
         self.netlist_path = netlist_path
-        self.csv_path = csv_path
-        self.solve_time_sec = solve_time_sec
-        self.elapsed_sec = solve_time_sec
+        self.elapsed_sec = elapsed_sec
         self.command = command
         self.cause = cause
 
@@ -115,7 +112,7 @@ def run_xyce(
     """Execute Xyce without interpreting or changing its files.
 
     ``args`` excludes the executable. Normal exits always return evidence;
-    timeouts raise :class:`XyceRunError`, and launch errors keep their native type.
+    timeouts raise `XyceRunError`, and launch errors keep their native type.
     """
     if isinstance(args, (str, bytes)):
         raise TypeError("args must be a sequence of arguments, not a string.")
@@ -168,7 +165,7 @@ def run_xyce(
             raise XyceRunError(
                 f"Xyce timed out after {timeout} seconds.\n{stdout}\n{stderr}",
                 stdout=stdout, stderr=stderr, run_dir=run_dir,
-                solve_time_sec=time.perf_counter() - started, command=command, cause=exc,
+                elapsed_sec=time.perf_counter() - started, command=command, cause=exc,
             ) from exc
         finally:
             if sweep is not None:

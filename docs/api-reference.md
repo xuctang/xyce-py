@@ -54,9 +54,9 @@ not modify graph topology during compilation.
 - `CircuitGraph.add_measurement(analysis_type, name, expression)`
   Add a graph measurement rendered once during compilation.
 
-Ordinary results share the `measurements` report. A continuous mode
-such as TRAN_CONT with name Edge produces `measurements.edge`.
-Use MeasureDirective with add_directive for a native string expression.
+  Ordinary results share the `measurements` report. A continuous mode
+  such as TRAN_CONT with name Edge produces `measurements.edge`.
+  Use MeasureDirective with add_directive for a native string expression.
 - `CircuitGraph.add_node(node_id, is_ground=False)`
   Add a user node, optionally assigning the unique ground reference.
 - `CircuitGraph.add_parameter(name, value)`
@@ -159,7 +159,7 @@ Use CircuitGraph.compile_body() to obtain native lines, node maps and isolated c
 - `NetlistBody.to_project(name, simulation_directives, output_specs=())`
   Append native analysis directives and one .END to the selected body.
 
-Explicit text outputs for a measurement family select just those reports.
+  Explicit text outputs for a measurement family select just those reports.
 
 ### `OptionsDirective`
 
@@ -240,13 +240,13 @@ A graph compilation snapshot and its completed project result.
 Native waveform columns are authoritative. Use translated_waveforms() for
 readable labels and solved_graph(row) to project one sampled solution.
 
+- `SolveResult.elapsed_sec`
 - `SolveResult.measurements(output_name='measurements')`
   Parse a declared measurement text output.
 - `SolveResult.output(name)`
   Return a declared output artifact by name.
 - `SolveResult.outputs`
 - `SolveResult.run_dir`
-- `SolveResult.solve_time_sec`
 - `SolveResult.solved_graph(row=0)`
   Copy the original graph and attach sampled single-node voltages.
 - `SolveResult.stderr`
@@ -299,12 +299,12 @@ subcircuit-local .PARAM definitions retain Xyce's scope semantics.
 - `XyceParameterSweep.iter_runs(*, xyce_path=None, base_out_dir='_xyce_runs', run_name=None, keep_run_dirs=True, timeout=None, max_workers=1)`
   Yield ordered outcomes with at most ``max_workers`` points in flight.
 
-Solver failures become point outcomes; input, configuration and solver
-discovery errors propagate. Closing the iterator cancels queued work and
-waits for running points before returning. A KeyboardInterrupt
-inside the generator stops its active solver trees. To propagate an
-interrupt from the consumer, call runs.throw(exc) on the suspended
-generator. This cancels active work and re-raises the interrupt.
+  Solver failures become point outcomes; input, configuration and solver
+  discovery errors propagate. Closing the iterator cancels queued work and
+  waits for running points before returning. A KeyboardInterrupt
+  inside the generator stops its active solver trees. To propagate an
+  interrupt from the consumer, call runs.throw(exc) on the suspended
+  generator. This cancels active work and re-raises the interrupt.
 - `XyceParameterSweep.run(*, xyce_path=None, base_out_dir='_xyce_runs', run_name=None, keep_run_dirs=True, timeout=None, max_workers=1)`
   Collect ``iter_runs`` into an ordered result, preserving point errors.
 
@@ -333,14 +333,15 @@ A complete native netlist and the files to load after successful execution.
 - `XyceProject.from_file(path, *, output_specs=(), name=None)`
   Read netlist text; execution writes a new copy in the run directory.
 
-Use run_xyce directly when the original file name or relative includes
-must retain their original directory context.
+  Use run_xyce directly when the original file name or relative includes
+  must retain their original directory context.
 - `XyceProject.run(*, xyce_path=None, base_out_dir='_xyce_runs', run_name=None, target_dir=None, keep_run_dir=True, timeout=None)`
   Run in an isolated directory, load declared outputs, then optionally clean.
 
-Failed runs retain their files. Only private temporary directories are
-removed recursively. Named runs retain undeclared files and remove
-only empty directories they created. Caller directories are retained.
+  Use run_name under base_out_dir or supply an exact target_dir.
+  Failed runs retain their files. Only private temporary directories are
+  removed recursively. Named runs retain undeclared files and remove
+  only empty directories they created. Caller directories are retained.
 
 ### `XyceProjectResult`
 
@@ -348,19 +349,20 @@ only empty directories they created. Caller directories are retained.
 
 Loaded declared outputs and the process evidence for a successful project.
 
+- `XyceProjectResult.elapsed_sec`
+  Wall time in seconds for the Xyce process, excluding output loading.
 - `XyceProjectResult.measurements(output_name='measurements')`
   Parse a declared text output as Xyce measurements.
 - `XyceProjectResult.netlist_path`
 - `XyceProjectResult.output(name)`
   Return one declared output by its name.
 - `XyceProjectResult.run_dir`
-- `XyceProjectResult.solve_time_sec`
 - `XyceProjectResult.stderr`
 - `XyceProjectResult.stdout`
 
 ### `XyceRunError`
 
-`XyceRunError(message, *, returncode=None, stdout='', stderr='', run_dir=None, netlist_path=None, csv_path=None, solve_time_sec=None, command=(), cause=None)`
+`XyceRunError(message, *, returncode=None, stdout='', stderr='', run_dir=None, netlist_path=None, elapsed_sec=None, command=(), cause=None)`
 
 A timeout or unsuccessful project run with retained process evidence.
 
@@ -401,4 +403,4 @@ arbitrary text columns use a text output and a suitable table reader.
 Execute Xyce without interpreting or changing its files.
 
 ``args`` excludes the executable. Normal exits always return evidence;
-timeouts raise :class:`XyceRunError`, and launch errors keep their native type.
+timeouts raise `XyceRunError`, and launch errors keep their native type.

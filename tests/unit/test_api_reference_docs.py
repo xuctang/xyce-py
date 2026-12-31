@@ -6,12 +6,17 @@ from pathlib import Path
 import pytest
 
 import xyce_py
+from docs.generate_reference import render
 
 
 pytestmark = pytest.mark.unit
 
 
 API_REFERENCE = Path("docs/api-reference.md")
+
+
+def test_api_reference_matches_current_signatures_and_usage():
+    assert API_REFERENCE.read_text(encoding="utf-8") == render(), "Run python docs/generate_reference.py"
 
 
 def _public_members_owned_by_package(cls: type) -> set[str]:

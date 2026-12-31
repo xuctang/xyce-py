@@ -401,8 +401,8 @@ class SolveResult:
         return self.project_result.run_dir
 
     @property
-    def solve_time_sec(self) -> float:
-        return self.project_result.solve_time_sec
+    def elapsed_sec(self) -> float:
+        return self.project_result.elapsed_sec
 
     def translated_waveforms(self) -> pd.DataFrame:
         """Copy waveforms with mapped voltage labels, rejecting ambiguous labels."""

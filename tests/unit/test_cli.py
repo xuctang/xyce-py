@@ -105,6 +105,7 @@ def test_cli_run_builds_project_from_file_and_prints_json_summary(monkeypatch, t
         }
     ]
     assert payload["project"] == "case"
+    assert payload["elapsed_sec"] == 0.25
     assert payload["outputs"]["waveforms"]["rows"] == 1
     assert payload["outputs"]["waveforms"]["columns"] == ["TIME", "V(1)"]
     assert payload["stdout"] == "xyce stdout"
@@ -168,9 +169,12 @@ def test_cli_output_summary_includes_text_character_count(tmp_path):
     assert summary["characters"] == 11
 
 
-def test_cli_output_spec_extender_rejects_unknown_kind():
-    with pytest.raises(ValueError, match="kind must be exactly 'csv' or 'text'"):
-        cli._extend_output_specs([], [["waveforms", "out.csv"]], kind="json", required=True)
+def test_cli_rejects_ambiguous_destination_before_reading_deck(capsys):
+    with pytest.raises(SystemExit) as caught:
+        cli.main(["run", "missing.cir", "--target-dir", "exact", "--run-name", "nested"])
+    assert caught.value.code == 2
+    message = capsys.readouterr().err
+    assert "--target-dir" in message and "--run-name" in message
 
 
 def test_python_module_entrypoint_exits_through_cli_main(monkeypatch):
