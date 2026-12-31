@@ -2,15 +2,13 @@ from __future__ import annotations
 
 import pytest
 
-from test_simulate_semantics import executable as executable
-from xyce_py import CircuitGraph
-from xyce_py import Capacitor, Resistor, VoltageSource
+from xyce_py import Capacitor, CircuitGraph, Resistor, VoltageSource
 
 
 pytestmark = pytest.mark.unit
 
 
-def _build_large_circuit() -> CircuitGraph:
+def _build_ladder() -> CircuitGraph:
     circuit = CircuitGraph(xyce_path="Xyce")
     circuit.add_node("gnd", is_ground=True)
     circuit.add_branch("vin", "gnd", [VoltageSource("src", 10.0)])
@@ -32,15 +30,15 @@ def _hidden_nodes(graph) -> set:
     return {node for node, data in graph.nodes(data=True) if data.get("is_hidden")}
 
 
-def test_large_circuit_compile_is_stable_across_repeated_runs():
-    circuit = _build_large_circuit()
+def test_ladder_compile_is_stable_across_repeated_runs():
+    circuit = _build_ladder()
     compiler = circuit.compile_body()
 
     baseline_netlist = compiler.lines
     baseline_user_to_spice_node = compiler.user_to_spice_node.copy()
     baseline_spice_to_user_node = compiler.spice_to_user_node.copy()
     baseline_hidden_nodes = _hidden_nodes(compiler.expanded_graph)
-    baseline_edge_count = len(list(compiler.expanded_graph.edges(keys=True)))
+    baseline_edge_count = compiler.expanded_graph.number_of_edges()
 
     for _ in range(3):
         compiler = circuit.compile_body()
@@ -49,14 +47,14 @@ def test_large_circuit_compile_is_stable_across_repeated_runs():
         assert compiler.user_to_spice_node == baseline_user_to_spice_node
         assert compiler.spice_to_user_node == baseline_spice_to_user_node
         assert _hidden_nodes(compiler.expanded_graph) == baseline_hidden_nodes
-        assert len(list(compiler.expanded_graph.edges(keys=True))) == baseline_edge_count
+        assert compiler.expanded_graph.number_of_edges() == baseline_edge_count
 
     assert not _hidden_nodes(circuit.G)
 
 
-def test_large_circuit_simulate_is_stable_and_does_not_leak_internal_state(executable, tmp_path):
-    circuit = _build_large_circuit()
-    circuit.xyce_path = executable
+def test_ladder_simulate_is_stable_and_does_not_leak_internal_state(xyce_stub, tmp_path):
+    circuit = _build_ladder()
+    circuit.xyce_path = xyce_stub
     circuit.base_out_dir = tmp_path / 'runs'
 
     baseline_node_count = len(circuit.G.nodes)

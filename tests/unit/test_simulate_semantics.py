@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import os
 import pickle
-import sys
 
 import pytest
 
@@ -14,48 +12,8 @@ pytestmark = pytest.mark.unit
 
 
 @pytest.fixture
-def executable(tmp_path):
-    path = tmp_path / "Xyce.py"
-    path.write_text(f"#!{sys.executable}\n" + r'''
-import csv
-from pathlib import Path
-import re
-import sys
-text = Path(sys.argv[-1]).read_text()
-print("solver stdout")
-print("solver stderr", file=sys.stderr)
-if ".FAIL" in text:
-    sys.exit(3)
-match = re.search(r"(?m)^V_\S+\s+\S+\s+\S+\s+DC\s+(\S+)", text)
-voltage = float(match.group(1)) if match else 1.0
-for line in text.splitlines():
-    if line.upper().startswith(".PRINT"):
-        output = re.search(r"FILE=(\S+)", line).group(1)
-        variables = re.sub(r"^.*?FILE=\S+\s+(?:PRECISION=\d+\s+)?", "", line).split()
-        target = Path(output)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        values = [voltage if "N_1" in variable else voltage / 2 for variable in variables]
-        with target.open("w", newline="") as handle:
-            writer = csv.writer(handle)
-            writer.writerow(variables)
-            writer.writerow(values)
-for analysis, name in re.findall(r"(?mi)^\.MEASURE\s+(TRAN|AC|DC)\s+(\S+)", text):
-    extension = {"TRAN": "mt0", "AC": "ma0", "DC": "ms0"}[analysis.upper()]
-    with Path("circuit.cir." + extension).open("a") as handle:
-        handle.write(name + " = 5.000000e-01\n")
-Path("notes.txt").write_text("attached diagnostics")
-''', encoding="utf-8")
-    if os.name == "nt":
-        launcher = tmp_path / "Xyce.cmd"
-        launcher.write_text(f'@"{sys.executable}" "{path}" %*\n', encoding="utf-8")
-        return str(launcher)
-    path.chmod(0o755)
-    return str(path)
-
-
-@pytest.fixture
-def graph(executable, tmp_path):
-    graph = CircuitGraph(xyce_path=executable, base_out_dir=tmp_path / "runs")
+def graph(xyce_stub, tmp_path):
+    graph = CircuitGraph(xyce_path=xyce_stub, base_out_dir=tmp_path / "runs")
     graph.add_node("gnd", is_ground=True)
     graph.add_branch("vin", "gnd", [VoltageSource("src", 10)])
     graph.add_branch("vin", "out", [Resistor("r1", 1000)])

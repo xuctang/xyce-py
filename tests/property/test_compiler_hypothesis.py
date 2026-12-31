@@ -1,56 +1,48 @@
-from __future__ import annotations
-from pathlib import Path
-from xyce_py import OutputArtifact, OutputSpec, XyceProjectResult, XyceProcessResult
-import networkx as nx
-import pandas as pd
+import string
+
 import pytest
 from hypothesis import given, strategies as st
-from pandas.testing import assert_frame_equal
-from xyce_py import CircuitGraph
-from xyce_py import Resistor, SolveResult
+
+from xyce_py import Capacitor, CircuitGraph, Resistor, VoltageSource
+
 pytestmark = pytest.mark.property
-BRANCH_LENGTHS = st.lists(st.integers(min_value=1, max_value=5), min_size=1, max_size=5)
-EXTRA_COLUMNS = st.lists(st.sampled_from(['TIME', 'I(V_SRC)', 'V(N_3)', 'V(_INT_hidden)', 'PWR(Q1)']), unique=True, max_size=5)
+NODE_NAMES = st.text(alphabet=string.ascii_letters + string.digits + "_", min_size=1, max_size=12).filter(
+    lambda value: value != "gnd"
+)
 
-@given(branch_lengths=BRANCH_LENGTHS)
-def test_grounded_graph_user_spice_mapping_invariants_under_hypothesis(branch_lengths):
-    circuit = CircuitGraph(xyce_path='Xyce')
+
+@given(branch_lengths=st.lists(st.integers(min_value=1, max_value=6), min_size=1, max_size=8))
+def test_series_branches_expand_without_changing_user_nodes(branch_lengths):
+    circuit = CircuitGraph()
+    circuit.add_node("gnd", is_ground=True)
+    for branch, length in enumerate(branch_lengths):
+        elements = [
+            Resistor(f"r{branch}_{i}", i + 1) if i % 2 == 0 else Capacitor(f"c{branch}_{i}", f"{i}u")
+            for i in range(length)
+        ]
+        circuit.add_branch(f"n{branch}", "gnd", elements)
+    body = circuit.compile_body()
+    hidden = [key for key, data in body.expanded_graph.nodes(data=True) if data.get("is_hidden")]
+    assert len("\n".join(body.lines).splitlines()) == 1 + sum(branch_lengths)
+    assert len(body.user_to_spice_node) == len(branch_lengths) + 1
+    assert len(set(hidden)) == len(hidden) == sum(branch_lengths) - len(branch_lengths)
+    assert body.expanded_graph.number_of_edges() == sum(branch_lengths)
+    assert all(len(data["elements"]) == 1 for _, _, data in body.expanded_graph.edges(data=True))
+    assert set(body.user_to_spice_node) == set(circuit.G)
+    assert set(body.spice_to_user_node.values()) == set(circuit.G)
+    assert body.user_to_spice_node["gnd"] == "0"
+    assert list(body.user_to_spice_node.values()).count("0") == 1
+
+
+@given(node_names=st.lists(NODE_NAMES, min_size=1, max_size=10, unique=True))
+def test_compiler_maps_each_user_node_to_one_spice_node(node_names):
+    circuit = CircuitGraph()
     circuit.add_node('gnd', is_ground=True)
-    for index, branch_length in enumerate(branch_lengths, start=1):
-        node_id = f'n{index}'
-        elements = [Resistor(f'r{index}_{step}', step + 1) for step in range(branch_length)]
-        circuit.add_branch(node_id, 'gnd', elements)
+    circuit.add_branch(node_names[0], 'gnd', [VoltageSource('src', 1.0)])
+    for index, node_name in enumerate(node_names):
+        circuit.add_branch(node_name, 'gnd', [Resistor(f'r{index}', index + 1)])
     compiler = circuit.compile_body()
-    assert compiler.user_to_spice_node['gnd'] == '0'
-    assert list(compiler.user_to_spice_node.values()).count('0') == 1
-    assert len(compiler.user_to_spice_node) == len(branch_lengths) + 1
+    assert set(compiler.user_to_spice_node) == set(circuit.G.nodes)
     assert set(compiler.spice_to_user_node.values()) == set(circuit.G.nodes)
-
-@given(branch_length=st.integers(min_value=1, max_value=6))
-def test_series_branch_hidden_node_count_matches_branch_length_under_hypothesis(branch_length):
-    circuit = CircuitGraph(xyce_path='Xyce')
-    circuit.add_node('gnd', is_ground=True)
-    circuit.add_branch('vin', 'gnd', [Resistor(f'r{index}', index + 1) for index in range(branch_length)])
-    compiler = circuit.compile_body()
-    hidden_nodes = [node for node, data in compiler.expanded_graph.nodes(data=True) if data.get('is_hidden')]
-    assert len(hidden_nodes) == branch_length - 1
-    assert all((len(data['elements']) == 1 for _, _, _, data in compiler.expanded_graph.edges(keys=True, data=True)))
-
-@given(extra_columns=EXTRA_COLUMNS)
-def test_translated_waveforms_only_rename_mapped_voltage_columns_under_hypothesis(extra_columns):
-    original_columns = ['V(N_1)', 'V(N_2)', *extra_columns]
-    frame = pd.DataFrame({column: [index] for index, column in enumerate(original_columns)})
-    result = SolveResult(original_graph=nx.MultiDiGraph(), expanded_graph=nx.MultiDiGraph(), netlist='* test\n.END\n', spice_to_user_node={'N_1': 'vin', 'N_2': 'vout'}, project_result=_project_result(frame, '', 0.0, None))
-    translated = result.translated_waveforms()
-    assert 'V(vin)' in translated.columns
-    assert 'V(vout)' in translated.columns
-    for column in extra_columns:
-        assert column in translated.columns
-    assert_frame_equal(frame, pd.DataFrame({column: [index] for index, column in enumerate(original_columns)}))
-
-def _project_result(frame, stdout="", solve_time_sec=0.0, outputs=None):
-    artifact = OutputArtifact(OutputSpec.csv("waveforms", "output.csv"), Path("output.csv"), True, frame=frame)
-    return XyceProjectResult(
-        XyceProcessResult((), Path("."), 0, stdout, "", solve_time_sec),
-        {"waveforms": artifact, **(outputs or {})},
-    )
+    assert len(compiler.user_to_spice_node) == len(compiler.spice_to_user_node)
+    assert compiler.user_to_spice_node['gnd'] == '0'

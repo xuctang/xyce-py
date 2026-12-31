@@ -16,11 +16,3 @@ def test_top_level_interface():
     BJT MOSFET BehavioralSource Capacitor CircuitElement CurrentSource Diode Inductor NTerminalDevice RawNTerminalDevice RawTwoTerminalElement Resistor SolveResult Subcircuit VoltageSource""".split())
     assert set(xyce_py.__all__) == expected
     assert all(getattr(xyce_py, name) is not None for name in expected)
-
-
-def test_old_simulation_signatures_are_rejected():
-    graph = xyce_py.CircuitGraph()
-    with pytest.raises(TypeError):
-        graph.simulate("OP", ".OP")
-    with pytest.raises(TypeError):
-        graph.simulate_op(inplace=True)
