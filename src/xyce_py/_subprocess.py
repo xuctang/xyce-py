@@ -54,6 +54,10 @@ def terminate_process_tree(process: subprocess.Popen[bytes]) -> None:
             os.killpg(process.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
+        except PermissionError:
+            # macOS reports EPERM when only the unreaped launcher remains.
+            if sys.platform != "darwin" or process.poll() is None:
+                raise
 
 
 if sys.platform == "win32":

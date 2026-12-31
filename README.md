@@ -32,7 +32,9 @@ print(netlist)
 
 ## Configure Xyce
 
-Install [Xyce separately](https://xyce.sandia.gov/downloads/executables/). Verify the executable with `Xyce -v`. An explicit `xyce_path` takes priority over PATH and known installation directories. Use `find_xyce_executable()` to inspect discovery.
+Install [Xyce separately](https://xyce.sandia.gov/downloads/executables/). Add its executable directory to PATH and verify it with `Xyce -v`. Use `find_xyce_executable()` to inspect discovery. It checks PATH first, then known installation directories.
+
+To select a specific installation, pass `xyce_path` to `CircuitGraph`, `XyceProject.run`, a sweep or `run_xyce`. A bare string such as `"Xyce"` searches PATH. A path object or a string such as `"./bin/Xyce"` selects a file from the caller's working directory. Absolute paths also work.
 
 ## Run with Xyce
 

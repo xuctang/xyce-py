@@ -404,5 +404,9 @@ arbitrary text columns use a text output and a suitable table reader.
 
 Execute Xyce without interpreting or changing its files.
 
-``args`` excludes the executable. Normal exits always return evidence;
-timeouts raise `XyceRunError`, and launch errors keep their native type.
+``args`` excludes the executable. A bare string in ``xyce_path`` searches
+PATH. Relative paths, including path objects, start in the caller's
+working directory. Normal exits return evidence. Timeouts raise
+`XyceRunError`, and launch errors keep their native type.
+A timeout stops the solver's POSIX process group or Windows job.
+Launchers that start separate POSIX sessions must manage them directly.

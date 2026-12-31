@@ -133,5 +133,5 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"Retained run directory: {exc.run_dir}", file=sys.stderr)
         return exc.returncode or 1
     except (OSError, ValueError, TypeError) as exc:
-        print(str(exc), file=sys.stderr)
+        print(str(exc), *getattr(exc, "__notes__", ()), sep="\n", file=sys.stderr)
         return 1

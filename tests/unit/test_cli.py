@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import runpy
+import sys
 
 import pandas as pd
 import pytest
@@ -154,6 +155,22 @@ def test_cli_output_parse_failure_returns_failure_even_when_solver_exited_zero(m
     monkeypatch.setattr(cli.XyceProject, "from_file", staticmethod(lambda *args, **kwargs: fake_project))
     assert cli.main(["run", str(tmp_path / "case.cir")]) == 1
     assert "invalid CSV" in capsys.readouterr().err
+
+
+def test_cli_identifies_netlist_retained_after_launch_error(monkeypatch, tmp_path, capsys):
+    deck = tmp_path / "test.cir"
+    deck.write_text("* Test\n.END\n")
+
+    def launch(*args, **kwargs):
+        raise OSError("invalid executable format")
+
+    monkeypatch.setattr("xyce_py.netlists.run_xyce", launch)
+    assert cli.main(["run", str(deck), "--xyce-path", sys.executable,
+                     "--base-out-dir", str(tmp_path)]) == 1
+    saved, = tmp_path.glob("run-*/circuit.cir")
+    message = capsys.readouterr().err
+    assert "invalid executable format" in message
+    assert str(saved.parent) in message
 
 
 def test_cli_output_summary_includes_text_character_count(tmp_path):

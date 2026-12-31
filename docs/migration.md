@@ -49,7 +49,9 @@ Keep top-level statements at the left margin. For input-referred noise, supply a
 
 Replace `XyceFeatureConfig`, analysis, model, directive and device specs with ordered native text or graph elements. Replace `XyceOutputSpec` and `XyceReportSpec` with `PrintDirective` and `OutputSpec`. Invoke external XDM and ADMS preprocessing with their own tools.
 
-Replace `run_xyce_netlist` and `XyceExecutionResult` with `XyceProject.run()` for managed files. For existing files replace `XyceWorkflowSpec`, `XyceWorkflowResult` and `XyceWorkflowError` with `run_xyce(args, xyce_path=exe, cwd=directory)`. The argument list excludes the executable. A completed process returns `XyceProcessResult` even for a nonzero exit. Launch errors are OS errors. A timeout raises `XyceRunError`. Projects also raise it for nonzero exits and missing or malformed required waveforms. Successful process exit alone does not certify a physical result.
+Replace `run_xyce_netlist` and `XyceExecutionResult` with `XyceProject.run()` for managed files. For existing files replace `XyceWorkflowSpec`, `XyceWorkflowResult` and `XyceWorkflowError` with `run_xyce(args, xyce_path=exe, cwd=directory)`. The argument list excludes the executable. A completed process returns `XyceProcessResult` even for a nonzero exit.
+
+Launch errors keep their native OS exception type. If the project has already written the netlist, the exception note and CLI error message identify its directory. A timeout raises `XyceRunError`. Projects also raise it for nonzero exits and missing or malformed required waveforms. Successful process exit alone does not certify a physical result.
 
 Use `elapsed_sec` in place of `solve_time_sec` on results, run errors and CLI JSON. It measures elapsed process time, including launch, and excludes loading the output files. A project can have several outputs. Inspect the named artifacts on success or the retained run directory and error cause on failure.
 

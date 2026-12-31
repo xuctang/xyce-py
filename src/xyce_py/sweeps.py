@@ -5,6 +5,7 @@ from concurrent.futures import Future, ThreadPoolExecutor, wait
 from copy import deepcopy
 from dataclasses import dataclass, field
 from itertools import product
+from os import PathLike
 from pathlib import Path
 import re
 from types import MappingProxyType
@@ -135,7 +136,7 @@ class XyceParameterSweep:
         axes = tuple(owned_items(parameters[name], "parameter axis") for name in names)
         return cls(project, _ProductPoints(names, axes))
 
-    def iter_runs(self, *, xyce_path: str | None = None,
+    def iter_runs(self, *, xyce_path: str | PathLike[str] | None = None,
                   base_out_dir: Path | str = "_xyce_runs", run_name: str | None = None,
                   keep_run_dirs: bool = True, timeout: float | None = None,
                   max_workers: int = 1) -> Generator[SweepRunResult, None, None]:
@@ -214,7 +215,7 @@ class XyceParameterSweep:
             finally:
                 executor.shutdown(wait=True, cancel_futures=True)
 
-    def run(self, *, xyce_path: str | None = None,
+    def run(self, *, xyce_path: str | PathLike[str] | None = None,
             base_out_dir: Path | str = "_xyce_runs", run_name: str | None = None,
             keep_run_dirs: bool = True, timeout: float | None = None,
             max_workers: int = 1) -> XyceParameterSweepResult:

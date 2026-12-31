@@ -5,6 +5,7 @@ from contextlib import ExitStack
 from copy import copy
 from dataclasses import dataclass, field
 import errno
+from os import PathLike
 from pathlib import Path
 import shutil
 import tempfile
@@ -228,7 +229,7 @@ class XyceProject:
     def run(
         self,
         *,
-        xyce_path: str | None = None,
+        xyce_path: str | PathLike[str] | None = None,
         base_out_dir: Path | str = "_xyce_runs",
         run_name: str | None = None,
         target_dir: Path | None = None,
@@ -266,6 +267,9 @@ class XyceProject:
             )
         except XyceRunError as exc:
             exc.netlist_path = netlist_path
+            raise
+        except OSError as exc:
+            exc.add_note(f"Retained run directory: {run_dir}")
             raise
         if execution.returncode != 0:
             raise XyceRunError(

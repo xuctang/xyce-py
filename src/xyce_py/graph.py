@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Hashable, Iterable, Mapping
 from copy import deepcopy
+from os import PathLike
 from pathlib import Path
 from typing import cast
 
@@ -56,7 +57,7 @@ class CircuitGraph:
 
     def __init__(
         self,
-        xyce_path: str | None = None,
+        xyce_path: str | PathLike[str] | None = None,
         base_out_dir: Path | str = "_xyce_runs",
         solver_params: Mapping[str, Mapping[str, object]] | None = None,
     ) -> None:

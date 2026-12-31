@@ -76,25 +76,66 @@ def test_direct_execution_rejects_string_arguments():
         run_xyce("-v", xyce_path=sys.executable)
 
 
-def test_path_search_precedes_known_installations(monkeypatch):
-    monkeypatch.setattr(engine.shutil, "which", lambda name: sys.executable)
+def test_path_search_uses_installed_executable_even_when_cwd_has_one(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    install = tmp_path / "solver bin"
+    install.mkdir()
+    name = "Xyce.exe" if os.name == "nt" else "Xyce"
+    for directory in (tmp_path, install):
+        exe = directory / name
+        exe.touch()
+        exe.chmod(0o755)
+    monkeypatch.setenv("PATH", str(install))
+    monkeypatch.setenv("PATHEXT", ".exe")
     monkeypatch.setattr(engine, "_candidate_xyce_paths", lambda: pytest.fail("PATH was found"))
-    assert engine.find_xyce_executable() == str(Path(sys.executable).resolve())
+    assert Path(engine.find_xyce_executable()) == install / name
 
 
 def test_missing_discovery_fails_immediately(monkeypatch):
-    monkeypatch.setattr(engine.shutil, "which", lambda name: None)
+    monkeypatch.setenv("PATH", "")
     monkeypatch.setattr(engine, "_candidate_xyce_paths", lambda: ())
     with pytest.raises(FileNotFoundError):
         engine.find_xyce_executable()
 
 
-def test_known_installations_sort_versions_numerically(monkeypatch):
-    monkeypatch.setattr(engine.Path, "glob", lambda self, pattern: [
-        Path("/usr/local/XyceNF_7.9/bin/Xyce"),
-        Path("/usr/local/XyceNF_7.10/bin/Xyce"),
-    ] if pattern.startswith("XyceNF") else [])
-    assert engine._candidate_xyce_paths()[0] == Path("/usr/local/XyceNF_7.10/bin/Xyce")
+@pytest.mark.skipif(os.name == "nt", reason="POSIX script and symlink semantics")
+def test_solver_alias_survives_path_lookup_and_working_directory_change(monkeypatch, tmp_path):
+    launcher = tmp_path / "launcher"
+    launcher.write_text('#!/bin/sh\nprintf "%s" "$0"\n')
+    launcher.chmod(0o755)
+    alias = tmp_path / "Xyce"
+    alias.symlink_to(launcher)
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", "")
+    with pytest.raises(FileNotFoundError):
+        run_xyce([], xyce_path="Xyce", cwd=stage)
+    assert run_xyce([], xyce_path=Path("Xyce"), cwd=stage).stdout == str(alias)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert run_xyce([], cwd=stage).stdout == str(alias)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX path traversal errors")
+def test_invalid_paths_are_not_normalized_into_valid_launches(tmp_path):
+    with pytest.raises(NotADirectoryError):
+        run_xyce(["-V"], xyce_path=sys.executable + "/")
+    with pytest.raises(FileNotFoundError):
+        run_xyce(["-V"], xyce_path=sys.executable, cwd=tmp_path / "missing" / "..")
+    with pytest.raises(FileNotFoundError):
+        run_xyce(["-V"], xyce_path=sys.executable, cwd="")
+
+
+def test_windows_discovery_uses_newest_version_in_program_files(monkeypatch, tmp_path):
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.setenv("ProgramFiles", str(tmp_path))
+    for version in ("7.9", "7.10"):
+        exe = tmp_path / f"Xyce {version}" / "bin" / "Xyce.exe"
+        exe.parent.mkdir(parents=True)
+        exe.touch()
+        exe.chmod(0o755)
+    assert Path(engine.find_xyce_executable()) == tmp_path / "Xyce 7.10" / "bin" / "Xyce.exe"
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX executable permissions")
@@ -129,6 +170,20 @@ def test_timeout_stops_descendants_even_after_parent_exits(tmp_path):
         run_xyce(["-c", parent], xyce_path=sys.executable, cwd=tmp_path, timeout=0.2)
     assert "parent-exit" in caught.value.stdout
     assert not marker.exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX TimeoutExpired contains captured bytes")
+def test_timeout_does_not_wait_for_inherited_pipes_again(monkeypatch):
+    def timeout_at_exit(process, *, timeout):
+        # Simulate a deadline after the launcher exits but before pipe EOF.
+        output = process.stdout.readline()
+        raise subprocess.TimeoutExpired(process.args, timeout, output=output)
+
+    monkeypatch.setattr(subprocess.Popen, "communicate", timeout_at_exit)
+    with pytest.raises(XyceRunError) as caught:
+        run_xyce(["-c", "print('partial')"], xyce_path=sys.executable, timeout=1)
+    assert caught.value.stdout == "partial\n"
+    assert caught.value.stderr == ""
 
 
 @pytest.mark.parametrize("failure", [KeyboardInterrupt, OSError])
