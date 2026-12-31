@@ -11,7 +11,7 @@ import networkx as nx
 from ._validation import FrozenMapping, owned_items, validate_non_empty_string
 from .directives import (
     MEASUREMENT_SUFFIXES, MeasureDirective, OptionsDirective, PrintDirective,
-    _normalize_analysis_type, measurement_family, measurement_prefix,
+    measurement_family, measurement_report,
     validate_directive_blocks, validate_directive_text,
 )
 from .models import BehavioralSource, NodeRenderer, _copy_graph
@@ -19,13 +19,6 @@ from .outputs import OutputSpec, _AutoMeasurement, measurement_index, normalize_
 
 if TYPE_CHECKING:
     from .netlists import XyceProject
-
-
-def _measurement_analysis(analysis_type: str) -> str:
-    analysis = _normalize_analysis_type(analysis_type)
-    if analysis != "OP" and analysis not in MEASUREMENT_SUFFIXES:
-        raise ValueError("Graph measurement analysis_type must be TRAN, AC, DC, or OP.")
-    return measurement_family(analysis)
 
 
 @dataclass(frozen=True)
@@ -57,7 +50,7 @@ class _Declarations:
     measurements: frozenset[tuple[str, str]]
     prints: tuple[OutputSpec, ...]
     analysis: str | None
-    auto_prefix: str | None
+    reports: tuple[_AutoMeasurement, ...]
 
 
 def _render_directives(
@@ -69,7 +62,7 @@ def _render_directives(
     measurements = set(body.measurements) if body else set()
     prints = list(body.prints) if body else []
     paths = {Path(spec.path) for spec in prints}
-    auto_prefix = body.auto_prefix if body else None
+    reports = {spec.prefix: spec for spec in body.reports} if body else {}
     selected = analysis
     for item in items:
         if body is None and isinstance(item, str):
@@ -88,7 +81,11 @@ def _render_directives(
                 selected = family
             measurements.add((family, item.name.upper()))
             if isinstance(item, _GraphMeasurement):
-                auto_prefix = measurement_prefix(item.analysis_type, item.name)
+                report = measurement_report(item.analysis_type, item.name)
+                assert report is not None
+                name, prefix = report
+                if prefix not in reports:
+                    reports[prefix] = _AutoMeasurement(name, prefix + "0", "text")
                 item = MeasureDirective(item.analysis_type, item.name, item.expression(mapping))
         elif isinstance(item, PrintDirective):
             spec = item.output_spec()
@@ -101,25 +98,24 @@ def _render_directives(
             options.append(item)
         lines.append(_directive_text(item))
     return _Declarations(
-        tuple(lines), tuple(options), frozenset(measurements), tuple(prints), selected, auto_prefix,
+        tuple(lines), tuple(options), frozenset(measurements), tuple(prints), selected, tuple(reports.values()),
     )
 
 
 def _project_outputs(
-    explicit: Iterable[OutputSpec], prints: tuple[OutputSpec, ...], auto_prefix: str | None,
+    explicit: Iterable[OutputSpec], declarations: _Declarations,
 ) -> tuple[OutputSpec, ...]:
     specs = {spec.name: spec for spec in normalize_output_specs(explicit)}
-    for writer in prints:
+    for writer in declarations.prints:
         reader = specs.get(writer.name)
         if reader and (reader.kind != writer.kind or Path(reader.path) != Path(writer.path)):
             raise ValueError(f"Duplicate output spec name: {writer.name!r}.")
         specs[writer.name] = writer
     outputs = list(specs.values())
-    if auto_prefix and not any(
-        spec.kind == "text" and measurement_index(auto_prefix, str(Path(spec.path))) is not None
-        for spec in outputs
-    ):
-        outputs.append(_AutoMeasurement("measurements", auto_prefix + "0", "text"))
+    for report in declarations.reports:
+        if not any(spec.kind == "text" and measurement_index(report.prefix, str(Path(spec.path))) is not None
+                   for spec in specs.values()):
+            outputs.append(report)
     return tuple(outputs)
 
 
@@ -133,7 +129,7 @@ class _Deck:
     @property
     def measurement_analyses(self) -> tuple[str, ...]:
         """Return the selected graph measurement families for automatic collection."""
-        if self._declarations.auto_prefix and self._declarations.analysis is not None:
+        if self._declarations.reports and self._declarations.analysis is not None:
             return (self._declarations.analysis,)
         return ()
 
@@ -165,7 +161,7 @@ class _Deck:
         )
         return XyceProject(
             name, "\n".join((*self.lines, *tail.blocks, ".END")) + "\n",
-            output_specs=_project_outputs(output_specs, tail.prints, tail.auto_prefix),
+            output_specs=_project_outputs(output_specs, tail),
         )
 
 

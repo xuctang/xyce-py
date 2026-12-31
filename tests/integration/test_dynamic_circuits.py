@@ -248,6 +248,25 @@ def test_continuous_events_keep_repeated_names(tmp_path, xyce_path_or_skip):
     )
 
 
+def test_graph_stepped_crossings_survive_cleanup(tmp_path, xyce_path_or_skip):
+    graph = CircuitGraph(xyce_path_or_skip, tmp_path)
+    graph.add_node("g", True)
+    graph.add_branch("a", "g", [VoltageSource("s", 0, "PULSE(0 1 0 1u 1u 1u 5u)")])
+    graph.add_branch("a", "g", [Resistor("r", 10)])
+    graph.add_directive(".STEP R_r LIST 10 20")
+    graph.add_measurement("TR", "peak", lambda n: f"MAX V({n['a']})")
+    graph.add_measurement("TRAN_CONT", "Edge", lambda n: f"WHEN V({n['a']})=0.25")
+    graph.add_measurement("TRAN_CONT", "Half", lambda n: f"WHEN V({n['a']})=0.5")
+    result = graph.simulate_transient("0.1u", "4u")
+    assert not result.run_dir.exists()
+    for step in (0, 1):
+        assert result.measurements(f"measurements[{step}]")["PEAK"].value == pytest.approx(1)
+        for name, level in [("edge", 0.25), ("half", 0.5)]:
+            records = parse_measurement_records(result.output(f"measurements.{name}[{step}]").text)
+            assert [r.name for r in records] == [name.upper()] * 2
+            assert [r.value for r in records] == pytest.approx([level * 1e-6, (3 - level) * 1e-6])
+
+
 def test_print_precision_keeps_fast_edge_times(tmp_path, xyce_path_or_skip):
     graph = CircuitGraph(xyce_path_or_skip, tmp_path)
     graph.add_node("g", True)

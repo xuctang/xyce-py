@@ -54,6 +54,8 @@ not modify graph topology during compilation.
 - `CircuitGraph.add_measurement(analysis_type, name, expression)`
   Add a graph measurement rendered once during compilation.
 
+Ordinary results share the `measurements` report. A continuous mode
+such as TRAN_CONT with name Edge produces `measurements.edge`.
 Use MeasureDirective with add_directive for a native string expression.
 - `CircuitGraph.add_node(node_id, is_ground=False)`
   Add a user node, optionally assigning the unique ground reference.

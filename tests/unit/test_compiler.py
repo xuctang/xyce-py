@@ -149,6 +149,23 @@ def test_stepped_graph_measurements_allow_auto_collection_or_explicit_subset():
     assert body.to_project("step", directives, [second]).output_specs == (second,)
 
 
+@pytest.mark.parametrize("analysis,suffix", [("TRAN", "mt"), ("AC", "ma"), ("DC", "ms"), ("NOISE", "ma")])
+def test_graph_measurements_select_each_report_independently(analysis, suffix):
+    graph = series(1)
+    graph.add_measurement(analysis, "peak", lambda n: "MAX V(1)")
+    for name in ("Fall", "Rise"):
+        graph.add_measurement(analysis + "_CONT", name, lambda n: f"WHEN V({n['out']})=1")
+    body = graph.compile_body(analysis_type=analysis)
+    assert body.measurement_analyses == (analysis,)
+    assert f".MEASURE {analysis}_CONT Rise WHEN V({body.user_to_spice_node['out']})=1" in body.lines
+    last = OutputSpec.text("last", f"circuit.cir_fall.{suffix}1")
+    p = body.to_project("steps", ["." + analysis], [last])
+    assert {spec.name: spec.path for spec in p.output_specs} == {
+        "last": last.path, "measurements": f"circuit.cir.{suffix}0",
+        "measurements.rise": f"circuit.cir_rise.{suffix}0",
+    }
+
+
 def test_managed_declarations_follow_call_order_with_explicit_analysis():
     graph = CircuitGraph(solver_params={"device": {"gmin": "1e-12"}})
     graph.add_node("gnd", is_ground=True)
@@ -197,6 +214,8 @@ def test_measurement_names_are_unique_across_managed_declarations_and_tail(graph
 
 @pytest.mark.parametrize("other", [
     ".MeAs TRAN PEAK MIN V(1)",
+    ".MEAS TR PEAK MIN V(1)",
+    ".MEAS FFT PEAK FIND V(1) AT=0",
     ".measure tran\n+ Peak MIN V(1)",
     MeasureDirective("TRAN_CONT", "Peak", "WHEN V(1)=1"),
 ])

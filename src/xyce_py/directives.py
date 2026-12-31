@@ -10,7 +10,7 @@ from ._validation import FrozenMapping, format_spice_value, owned_items
 from ._validation import validate_non_empty_string as _validate_non_empty_string
 from .outputs import OutputSpec, validate_relative_output_path
 
-MEASUREMENT_SUFFIXES = {"TRAN": "mt", "AC": "ma", "DC": "ms"}
+MEASUREMENT_SUFFIXES = {"TRAN": "mt", "AC": "ma", "DC": "ms", "NOISE": "ma"}
 DirectiveValue = Union[str, int, float, Real]
 _SPICE_IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
@@ -30,10 +30,20 @@ def _normalize_analysis_type(analysis_type: object) -> str:
 
 
 def measurement_family(mode: str) -> str:
+    # FFT measurements are evaluated and written with the transient analysis.
+    if mode in {"TR", "FFT"}:
+        return "TRAN"
     if mode == "OP":
         return "DC"
     family = mode.removesuffix("_CONT")
     return family if family in MEASUREMENT_SUFFIXES else mode
+
+
+def graph_measurement_mode(analysis_type: str) -> str:
+    mode = _normalize_analysis_type(analysis_type)
+    if measurement_family(mode) not in MEASUREMENT_SUFFIXES:
+        raise ValueError(f"Unknown graph measurement analysis_type: {analysis_type!r}.")
+    return "DC" if mode == "OP" else mode
 
 
 def measurement_declaration(key: str, text: str) -> tuple[str, str] | None:
@@ -217,14 +227,15 @@ def _top_level(lines: Iterable[str]) -> Iterator[tuple[str, str]]:
                 return
 
 
-def measurement_prefix(mode: str, name: str) -> str | None:
-    """Return the numbered report prefix for a known Xyce measurement mode."""
+def measurement_report(mode: str, name: str) -> tuple[str, str] | None:
+    """Return the output name and numbered file prefix for a known report."""
     mode = mode.upper()
     suffix = MEASUREMENT_SUFFIXES.get(measurement_family(mode))
     if suffix is None:
         return None
-    stem = f"circuit.cir_{name.lower()}" if mode.endswith("_CONT") else "circuit.cir"
-    return f"{stem}.{suffix}"
+    if mode.endswith("_CONT"):
+        return f"measurements.{name.lower()}", f"circuit.cir_{name.lower()}.{suffix}"
+    return "measurements", f"circuit.cir.{suffix}"
 
 
 def project_measurement_prefixes(content: str) -> tuple[str, ...]:
@@ -234,10 +245,8 @@ def project_measurement_prefixes(content: str) -> tuple[str, ...]:
         if key == ".END":
             return tuple(prefixes)
         declaration = measurement_declaration(key, text)
-        if declaration:
-            prefix = measurement_prefix(*declaration)
-            if prefix:
-                prefixes[prefix] = None
+        if declaration and (report := measurement_report(*declaration)):
+            prefixes[report[1]] = None
     raise ValueError("netlist_content must contain a top-level '.END' line.")
 
 

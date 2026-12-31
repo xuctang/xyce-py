@@ -111,8 +111,8 @@ def _write_input(
                     except FileExistsError as exc:
                         raise ValueError(f"Multiple PRINT writers for {path}") from exc
                     probes.callback(path.unlink)
-            for report in reports:
-                for path in measurement_files(run_dir, report).values():
+            for files in measurement_files(run_dir, reports).values():
+                for path in files.values():
                     if any(path.samefile(writer) for writer in writers):
                         raise ValueError(f"PRINT writer conflicts with automatic measurement: {path}")
                     raise FileExistsError(f"Measurement file already exists: {path}")
@@ -245,9 +245,14 @@ class XyceProject:
         executable = _resolve_xyce_executable(xyce_path)
         run_dir, owns_run_dir = _run_directory(base_out_dir, run_name, target_dir)
         netlist_path = run_dir / "circuit.cir"
-        readers, created = _write_input(
-            netlist_path, self.netlist_content, self.output_specs, self._measurement_families,
-        )
+        try:
+            readers, created = _write_input(
+                netlist_path, self.netlist_content, self.output_specs, self._measurement_families,
+            )
+        except BaseException:
+            if owns_run_dir:
+                _remove_if_empty(run_dir)
+            raise
         try:
             execution = run_xyce(
                 [netlist_path.name], xyce_path=executable, cwd=run_dir, timeout=timeout,

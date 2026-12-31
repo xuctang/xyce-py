@@ -99,6 +99,14 @@ def test_existing_managed_files_fail_without_overwriting(monkeypatch, tmp_path, 
         assert not (target / "circuit.cir").exists()
 
 
+@pytest.mark.parametrize("run_name", [None, "named"])
+def test_invalid_outputs_do_not_leave_new_run_directories(tmp_path, run_name):
+    project = XyceProject("bad", NETLIST, (OutputSpec.text("report", "circuit.cir"),))
+    with pytest.raises(ValueError, match="overwrite"):
+        project.run(xyce_path=sys.executable, base_out_dir=tmp_path, run_name=run_name)
+    assert not list(tmp_path.iterdir())
+
+
 def test_failure_retains_process_evidence_and_files(monkeypatch, tmp_path):
     install_solver(monkeypatch, returncode=7, files={"partial.txt": "partial"})
     with pytest.raises(XyceRunError) as caught:
@@ -311,7 +319,8 @@ def test_reused_auto_reader_protects_reports_without_local_writer(tmp_path, monk
 
 
 @pytest.mark.parametrize("mode, suffix", [
-    ("TRAN", ".mt"), ("AC", ".ma"), ("DC", ".ms"),
+    ("TRAN", ".mt"), ("TR", ".mt"), ("FFT", ".mt"), ("AC", ".ma"), ("DC", ".ms"),
+    ("NOISE", ".ma"), ("NOISE_CONT", "_peak.ma"),
     ("TRAN_CONT", "_peak.mt"), ("AC_CONT", "_peak.ma"), ("DC_CONT", "_peak.ms"),
 ])
 @pytest.mark.parametrize("placement", ["body", "tail"])

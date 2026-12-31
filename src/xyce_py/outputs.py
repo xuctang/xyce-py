@@ -197,30 +197,39 @@ def measurement_index(prefix: str, filename: str) -> int | None:
     return int(suffix) if suffix.isascii() and suffix.isdecimal() else None
 
 
-def measurement_files(run_dir: Path, prefix: str) -> dict[int, Path]:
-    found: dict[int, Path] = {}
+def measurement_files(run_dir: Path, prefixes: Iterable[str]) -> dict[str, dict[int, Path]]:
+    """Group numbered reports from one directory scan, including continuous measurements."""
+    reports: dict[str, dict[int, Path]] = {prefix: {} for prefix in prefixes}
+    if not reports:
+        return reports
     for path in run_dir.iterdir():
-        index = measurement_index(prefix, path.name.lower())
+        name = path.name.lower()
+        prefix = name.rstrip("0123456789")
+        if prefix not in reports:
+            continue
+        index = measurement_index(prefix, name)
         if index is None:
             continue
         if not path.name.startswith(prefix):
             # The filesystem decides if differently cased names alias a report.
-            expected = run_dir / path.name.lower()
+            expected = run_dir / name
             try:
                 if not os.path.samestat(expected.lstat(), path.lstat()):
                     continue
             except FileNotFoundError:
                 continue
-        if index in found:
+        if index in reports[prefix]:
             raise ValueError(f"Ambiguous measurement files for {prefix!r} step {index}.")
-        found[index] = path
-    return found
+        reports[prefix][index] = path
+    return reports
 
 
 def select_output_specs(run_dir: Path, specs: tuple[OutputSpec, ...]) -> tuple[OutputSpec, ...]:
     """Resolve explicit subset aliases after protection and before the solver runs."""
+    explicit = [s for s in specs if s.kind == "text" and not isinstance(s, _AutoMeasurement)]
+
     def selected(family: _AutoMeasurement) -> bool:
-        for spec in specs:
+        for spec in explicit:
             if family.candidate(spec):
                 path = spec.resolve_path(run_dir)
                 expected = run_dir / path.name.lower()
@@ -238,10 +247,11 @@ def select_output_specs(run_dir: Path, specs: tuple[OutputSpec, ...]) -> tuple[O
     )
 
 
-def _expanded_specs(run_dir: Path, specs: Iterable[OutputSpec]) -> Iterable[OutputSpec]:
+def _expanded_specs(run_dir: Path, specs: tuple[OutputSpec, ...]) -> Iterable[OutputSpec]:
+    reports = measurement_files(run_dir, (s.prefix for s in specs if isinstance(s, _AutoMeasurement)))
     for spec in specs:
         if isinstance(spec, _AutoMeasurement):
-            files = measurement_files(run_dir, spec.prefix)
+            files = reports[spec.prefix]
             if files:
                 for index, path in sorted(files.items()):
                     name = spec.name if len(files) == 1 and index == 0 else f"{spec.name}[{index}]"

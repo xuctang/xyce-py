@@ -11,11 +11,12 @@ from ._validation import FrozenMapping, owned_items
 from ._validation import validate_non_empty_string as _validate_non_empty_string
 from .compiler import (
     NetlistBody, _GraphMeasurement, _InternalNode, _NetlistCompiler,
-    _directive_text, _measurement_analysis,
+    _directive_text,
 )
 from .directives import (
     DirectiveValue, MeasureDirective, OptionsDirective, ParameterDirective,
-    PrintDirective, _validate_spice_identifier, measurement_family, MEASUREMENT_SUFFIXES,
+    PrintDirective, _validate_spice_identifier, graph_measurement_mode, measurement_family,
+    MEASUREMENT_SUFFIXES,
 )
 from .models import CircuitElement, NTerminalDevice, NodeRenderer, SolveResult
 from .netlists import XyceProject
@@ -143,6 +144,8 @@ class CircuitGraph:
     def add_measurement(self, analysis_type: str, name: str, expression: NodeRenderer) -> None:
         """Add a graph measurement rendered once during compilation.
 
+        Ordinary results share the `measurements` report. A continuous mode
+        such as TRAN_CONT with name Edge produces `measurements.edge`.
         Use MeasureDirective with add_directive for a native string expression.
         """
         if not callable(expression):
@@ -151,7 +154,7 @@ class CircuitGraph:
                 "use add_directive(MeasureDirective(...)) for native measurement strings."
             )
         self.add_directive(_GraphMeasurement(
-            _measurement_analysis(analysis_type), _validate_spice_identifier(name, "name"), expression,
+            graph_measurement_mode(analysis_type), _validate_spice_identifier(name, "name"), expression,
         ))
 
     def compile_body(self, *, analysis_type: str | None = None) -> NetlistBody:
@@ -167,7 +170,7 @@ class CircuitGraph:
             if len(kinds.intersection(MEASUREMENT_SUFFIXES)) > 1:
                 raise ValueError("Select one measurement analysis with analysis_type.")
         else:
-            analysis_type = _measurement_analysis(analysis_type)
+            analysis_type = measurement_family(graph_measurement_mode(analysis_type))
         return _NetlistCompiler(self.G, (*self._options, *self._spice_directives), analysis_type)
 
     def compile_project(
