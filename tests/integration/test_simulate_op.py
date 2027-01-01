@@ -8,6 +8,8 @@ from xyce_py import (
     CircuitGraph,
     CurrentSource,
     Diode,
+    OptionsDirective,
+    ParameterDirective,
     RawTwoTerminalElement,
     Resistor,
     VoltageSource,
@@ -61,7 +63,7 @@ def test_simulate_op_diode_bias_real_xyce():
 def test_simulate_op_parameterized_resistor_real_xyce():
     circuit = CircuitGraph()
     circuit.add_node("gnd", is_ground=True)
-    circuit.add_parameter("RLOAD", "1000")
+    circuit.add_directive(ParameterDirective("RLOAD", "1000"))
     circuit.add_branch("vin", "gnd", [VoltageSource("src", 10.0)])
     circuit.add_branch("vin", "vout", [Resistor("r1", "{RLOAD}")])
     circuit.add_branch("vout", "gnd", [Resistor("r2", "{RLOAD}")])
@@ -74,7 +76,7 @@ def test_simulate_op_parameterized_resistor_real_xyce():
 def test_simulate_op_raw_two_terminal_template_real_xyce():
     circuit = CircuitGraph()
     circuit.add_node("gnd", is_ground=True)
-    circuit.add_parameter("RLOAD", "1000")
+    circuit.add_directive(ParameterDirective("RLOAD", "1000"))
     circuit.add_branch("vin", "gnd", [VoltageSource("src", 10.0)])
     circuit.add_branch(
         "vin",
@@ -93,8 +95,9 @@ def test_simulate_op_raw_two_terminal_template_real_xyce():
     assert result.translated_waveforms().iloc[0]["V(vout)"] == pytest.approx(5.0, abs=1e-2)
 
 
-def test_simulate_op_solver_params_are_emitted_and_accepted_by_real_xyce():
-    circuit = CircuitGraph(solver_params={"NONLIN": {"RELTOL": "1e-4"}})
+def test_simulate_op_solver_options_are_emitted_and_accepted_by_real_xyce():
+    circuit = CircuitGraph()
+    circuit.add_directive(OptionsDirective("NONLIN", {"RELTOL": "1e-4"}))
     circuit.add_node("gnd", is_ground=True)
     circuit.add_branch("vin", "gnd", [VoltageSource("src", 10.0)])
     circuit.add_branch("vin", "vout", [Resistor("r1", 1000)])
@@ -112,8 +115,9 @@ def test_simulate_op_solver_params_are_emitted_and_accepted_by_real_xyce():
 
 @pytest.mark.parametrize("gmin", [None, "1e-8", "0"])
 def test_reverse_diode_matches_raw_xyce_with_identical_solver_options(gmin):
-    options = {} if gmin is None else {"DEVICE": {"GMIN": gmin}}
-    graph = CircuitGraph(solver_params=options)
+    graph = CircuitGraph()
+    if gmin is not None:
+        graph.add_directive(OptionsDirective("DEVICE", {"GMIN": gmin}))
     graph.add_node("gnd", is_ground=True)
     graph.add_directive(".MODEL DMOD D(IS=1e-14)")
     graph.add_branch("bias", "gnd", [VoltageSource("bias", -1)])
@@ -129,6 +133,6 @@ def test_reverse_diode_matches_raw_xyce_with_identical_solver_options(gmin):
 
     # Same circuit and settings; relative allowance covers CSV decimal precision.
     assert result.waveforms.iloc[0]["I(V_BIAS)"] == pytest.approx(
-        raw.output("current").frame.iloc[0]["I(V_BIAS)"], rel=1e-7, abs=0,
+        raw.outputs["current"].iloc[0]["I(V_BIAS)"], rel=1e-7, abs=0,
     )
     assert result.netlist.count("GMIN=") == (0 if gmin is None else 1)

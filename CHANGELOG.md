@@ -8,16 +8,17 @@ See [Migrating from 1.x](docs/migration.md) for API replacements and numerical s
 
 - Bind graph references explicitly and project results onto independent graph snapshots. Replace inplace updates with solved_graph.
 - Use run_xyce for caller-managed decks. Projects and simulations collect named outputs before cleanup and preserve diagnostics on failure. A run uses a private directory that is removed after loading, or keeps its files in a new or empty run_dir.
-- Parse differential and AC voltage headers, check waveform widths and share each loaded CSV across aliases.
-- Leave GMIN to Xyce unless supplied by the model. To reproduce the previous graph setting, pass solver_params={"DEVICE": {"GMIN": "1e-8"}} explicitly.
+- Parse differential and AC voltage headers, and check waveform widths.
+- Leave GMIN to Xyce unless supplied by the model. To reproduce the previous graph setting, add OptionsDirective("DEVICE", {"GMIN": "1e-8"}).
 - Sweep independent parameter mappings with project.sweep and optional bounded concurrency. A point replaces the value of the deck, also in included files. Supply sampled points from the caller.
 - Read process wall time as `elapsed_sec` in Python and CLI JSON.
 - Consolidate feature builders, preprocessing adapters and legacy signatures. Python 3.11 or newer is required.
-- Select graph measurements by analysis and preserve numbered reports across cleanup. Read repeated continuous events with `parse_measurement_records`.
+- Measure directives belong to a run or a circuit and declare their own report. Results hold the records of every step, including repeated continuous events.
+- Run .NOISE with `simulate` like the other analyses.
 - Use `precision` on graph simulations for waveform digits. DC sources accept native expressions. Numeric scalars render consistently across circuit and parameter declarations.
 - Inspect internal node attributes instead of generated keys. Call `validate_connectivity()` for a structural check. Native connections may complete the circuit.
 - Give each managed print a separate destination. Use a native directive for non-CSV formats. Waveform loading rejects malformed numeric data.
-- Check parameter names in the assembled circuit scope. Ordinary and continuous measurements in the same analysis share a namespace.
+- Leave repeated parameters, options and measurements to Xyce.
 
 ## 1.0.1 - 2026-07-07
 

@@ -2,11 +2,11 @@
 
 ## Graphs and results
 
-- Use `graph.simulate(".OP")`, or a `.TRAN`, `.AC` or `.DC` statement, in place of the separate methods. Replace `inplace=True` with `result.solved_graph(row=0)`. The input graph remains reusable. The selected row supplies absolute single-node voltages and complete AC real/imaginary pairs.
+- Use `graph.simulate(".OP")`, or a `.TRAN`, `.AC` or `.DC` statement, in place of the separate methods. `.NOISE` works in the same way. Replace `inplace=True` with `result.solved_graph(row=0)`. The input graph remains reusable. The selected row supplies absolute single-node voltages and complete AC real/imaginary pairs.
 - Use `graph.compile_body()` in place of constructing `NetlistCompiler`. Keep that body's mapping when calling `body.to_project(...)`. Replace `add_model`, `add_options`, `add_subcircuit` and `RawDirective` with `add_directive(text)` for raw blocks.
-- Native strings use SPICE names. For graph keys, use `print_vars=lambda n: [f"V({n['out']})"]` and `g.add_measurement("TRAN", "peak", lambda n: f"MAX V({n['out']})")`. The same mapping works in a behavioral equation. A key called `N_1` can refer to a different node from the native token N_1. For native measurement text use `MeasureDirective` with a declared output. If translated labels collide, select original columns using the compiled mapping.
-- Supply solver options at construction. The compiler leaves device GMIN to Xyce unless you specify it. For an explicit conductance use `solver_params={"DEVICE": {"GMIN": "1e-8"}}` only when that value belongs to your model. Keep the model settings and Xyce version with reproducibility records.
-- A `PrintDirective` supplies its own CSV declaration. Give multiple prints distinct names and files. Omit precision for Xyce defaults. Aliases for the same file and reader share a frame, so use `.copy()` for independent edits. Use `read_csv_output(path)` for complete waveform files. Use `parse_measurements(path.read_text())` in place of `read_measurements`. A reported FAILED value retains its text and has no numeric value.
+- Native strings use SPICE names. For graph keys, use `print_vars=lambda n: [f"V({n['out']})"]` and `directives=[lambda n: MeasureDirective("TRAN", "peak", f"MAX V({n['out']})")]`. The same mapping works in a behavioral equation. A key called `N_1` can refer to a different node from the native token N_1. If translated labels collide, select original columns using the compiled mapping.
+- Add solver options with `graph.add_directive(OptionsDirective("DEVICE", {"GMIN": "1e-8"}))` in place of `solver_params`, or pass them in `directives` of one run. The compiler leaves device GMIN to Xyce unless you specify it. Set an explicit conductance only when that value belongs to your model. Keep the model settings and Xyce version with reproducibility records.
+- A `PrintDirective` supplies its own CSV declaration. It writes `<name>.csv`, so give several prints distinct names. Omit precision for Xyce defaults. `result.outputs[name]` is the table itself, or the text of a text output. Use `read_csv_output(path)` for complete waveform files. Use `parse_measurement_records(path.read_text())` in place of `read_measurements`. A reported FAILED value retains its text and has no numeric value.
 
 ## Circuit identity and initial conditions
 
@@ -21,19 +21,18 @@ Numeric arguments represent values. Use strings for native expressions, includin
 ## Selecting outputs
 
 - Use `simulate(..., precision=17)` when closely spaced times must remain distinct. Supply `.OPTIONS MEASURE MEASDGT=16` separately if a measurement needs extra digits. These are explicit examples. Omit them to use simulator defaults.
-- PrintDirective always requests a numeric CSV. Drop the former `output_format` argument. Use a native PRINT line and an explicit output for other formats. A single writer may have several reader aliases. Use a text output for tables with nonnumeric fields.
-- Graph measurement names must be unique within each analysis, ignoring case. `simulate` selects its own analysis, with OP using DC. When several analyses have registered measurements, specify `analysis_type="TRAN"` on `compile_body` or `compile_project` for a transient deck. Native MeasureDirective expressions still need an explicit text output.
-- An automatic graph measurement has the name `measurements` for one ordinary report. With multiple numbered files, use `result.measurements("measurements[0]")` and inspect `result.outputs` for the available step numbers. An explicit `OutputSpec("last", "circuit.cir.mt2", "text")` selects just that report for TRAN. AC and DC use ma and ms respectively.
-- Use `g.add_measurement("TRAN_CONT", "Edge", lambda n: f"WHEN V({n['out']})=0.5")` to collect every crossing. Read `parse_measurement_records(result.output("measurements.edge").text)` in file order. Each continuous measurement gets a separate report keyed by its lowercased name. With multiple steps, use keys like `measurements.edge[2]`. Selecting one step explicitly affects only that report family.
-- Graph measurements support TRAN (also TR), AC, DC and NOISE, plus their native continuous modes `TRAN_CONT`, `AC_CONT`, `DC_CONT` and `NOISE_CONT`. FFT measurements share the transient report. Use `compile_project` with native analysis directives for noise and FFT. For native `MeasureDirective` or raw text, declare the file explicitly, for example `OutputSpec("crossings", "circuit.cir_edge.mt0", "text")`. Native failure-reporting options such as MEASFAIL can affect the reported text.
+- PrintDirective always requests a numeric CSV. Drop the former `output_format` argument. Use a native PRINT line and an explicit output for other formats. Use a text output for tables with nonnumeric fields.
+- A `MeasureDirective` declares its own report, in the graph or in the `directives` of a run. Put it in the run when the same circuit also serves other analyses, because Xyce rejects a measurement of a different analysis.
+- `result.measurements()` returns the records of a run by name. With several steps, choose one with `result.measurements(step=2)`. `result.outputs["measurements"]` holds all of them by step number. In a raw deck declare `OutputSpec("measurements", "circuit.cir.mt", "measurements")` for TRAN and FFT. AC and NOISE use `ma`, and DC uses `ms`.
+- A continuous measurement such as `MeasureDirective("TRAN_CONT", "Edge", "WHEN V(N_1)=0.5")` records every crossing. Its output has the lowercase name of the measurement, and `result.outputs["edge"][step]` holds the records in file order.
+- `MeasureDirective` covers TRAN (also TR), AC, DC, NOISE and FFT, and the continuous modes. For other measurements use native text and an `OutputSpec`. Native failure-reporting options such as MEASFAIL can affect the reported text.
 
 ## Composing a deck
 
 Raw projects preserve the supplied text, including decks ending at EOF. Xyce determines whether the deck is valid. Graph compilation adds one final `.END`, so leave it out of graph fragments.
 
-- Parameter scope follows the assembled deck. You can open a subcircuit, call `add_parameter`, close the subcircuit and use the same name at top level. Check for conflicting top-level names when compiling or appending an analysis to a body.
-- A continuous measurement such as `TRAN_CONT` and an ordinary `TRAN` measurement share a name space. Use different names for different declarations. Repeated events from one declaration remain valid. The compiler checks local top-level declarations involving a managed name, including native `.MEAS` and `.MEASURE` lines. Xyce resolves includes.
-- Use one unquoted Xyce filename token for `PrintDirective.file`. Put output controls in the directive fields and keep comments out of option values. For native syntax use a raw directive and declare the file separately. A text reader can still refer to a path containing spaces.
+- Parameter scope follows the assembled deck. You can open a subcircuit, add a `ParameterDirective`, close the subcircuit and use the same name at top level. Xyce decides about repeated names. It takes the first `.PARAM` or `.OPTIONS` value and the last `.MEASURE`, and reports options and measurements in its log.
+- Use one unquoted Xyce filename token for the name of a `PrintDirective`. Put output controls in the directive fields and keep comments out of option values. For native syntax use a raw directive and declare the file separately. A text reader can still refer to a path containing spaces.
 - Renderers should return an expression without editing the circuit. Change the graph between compilations. A snapshot keeps the element values and resolved expressions used for that solve.
 - Waveform CSV validation checks structure and numeric types. Values outside the floating-point range can overflow to infinity or underflow to zero. For exact original tokens, retain the file or request a text output.
 
@@ -45,7 +44,7 @@ hb_options = ".OPTIONS HBINT NUMFREQ=5"
 step = ".STEP RLOAD 1k 10k 1k"
 ```
 
-Keep top-level statements at the left margin. For input-referred noise, supply an AC excitation such as `V1 in 0 DC 0 AC 1` with `.NOISE V(out) V1 DEC 10 1 1e6`. Use native blocks for subcircuits, initial conditions, time integration options and joint DC DATA paths. Preserve the order of continuation rows. A native STEP can restart TIME and produce multiple measurement files. Declare each expected file explicitly in a raw project or retain the directory and inspect the set. A single report cannot represent every step. Native DC DATA can follow different roots of a nonlinear equation in opposite directions. Keep each continuation path in one invocation, and reserve independent scans for points that can start from scratch.
+Keep top-level statements at the left margin. For input-referred noise, supply an AC excitation such as `V1 in 0 DC 0 AC 1` with `.NOISE V(out) V1 DEC 10 1 1e6`. Use native blocks for subcircuits, initial conditions, time integration options and joint DC DATA paths. Preserve the order of continuation rows. A native STEP can restart TIME and produce multiple measurement files. The output kind `measurements` collects all of them. Native DC DATA can follow different roots of a nonlinear equation in opposite directions. Keep each continuation path in one invocation, and reserve independent scans for points that can start from scratch.
 
 ## Execution
 
@@ -55,7 +54,7 @@ Replace `run_xyce_netlist` and `XyceExecutionResult` with `XyceProject.run()` fo
 
 Launch errors keep their native OS exception type. If the project has already written the netlist, the exception note and CLI error message identify its directory. A timeout raises `XyceRunError`. Projects also raise it for nonzero exits and missing or malformed required waveforms. Successful process exit alone does not certify a physical result.
 
-Use `elapsed_sec` in place of `solve_time_sec` on results, run errors and CLI JSON. It measures elapsed process time, including launch, and excludes loading the output files. A project can have several outputs. Inspect the named artifacts on success or the retained run directory and error cause on failure.
+Use `elapsed_sec` in place of `solve_time_sec` on results, run errors and CLI JSON. It measures elapsed process time, including launch, and excludes loading the output files. A project can have several outputs. Inspect the named outputs on success or the retained run directory and error cause on failure.
 
 Projects have no name. Replace `base_out_dir`, `run_name` and `target_dir` with `run_dir`, which must be new or empty and keeps all files. Without it a run uses a private temporary directory, removed after loading. This replaces `keep_run_dir`. Xyce-Py never deletes files in a directory that you name. The run controls `run_dir`, `xyce_path` and `timeout` belong to the call and not to the graph. To run the text of a file, use `XyceProject(path.read_text())`.
 

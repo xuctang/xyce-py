@@ -100,12 +100,6 @@ def test_solved_graph_rejects_existing_solved_voltage_attribute():
         result.solved_graph()
 
 
-def test_solve_result_measurements_rejects_non_text_output():
-    result = waveform_result(pd.DataFrame({'V(N_1)': [1.0]}), {'N_1': 'vin'})
-    with pytest.raises(TypeError, match='is not a text output artifact'):
-        result.measurements('waveforms')
-
-
 @pytest.mark.parametrize("column, expected", [
     (" v ( n_1 , N_2 ) ", "V(in,out)"),
     (" vr ( n_1 ) ", "VR(in)"),

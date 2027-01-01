@@ -19,7 +19,7 @@ ECHO = XyceProject(
 
 
 def value(point):
-    return point.result.output("r").frame.iloc[0, 0]
+    return point.result.outputs["r"].iloc[0, 0]
 
 
 @pytest.mark.parametrize("workers", [1, 3])
@@ -44,7 +44,7 @@ def test_point_replaces_the_value_of_the_deck(python_solver):
     grid = [{"R": r, "C": c} for r, c in product([100, 200], ["1n", "2n"])]
     runs = list(ECHO.sweep(grid, xyce_path=python_solver))
     assert [value(run) for run in runs] == [100, 100, 200, 200]
-    assert ECHO.run(xyce_path=python_solver).output("r").frame.iloc[0, 0] == 9
+    assert ECHO.run(xyce_path=python_solver).outputs["r"].iloc[0, 0] == 9
 
 
 def test_sweep_directory_must_be_new_or_empty(python_solver, tmp_path):

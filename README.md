@@ -24,7 +24,7 @@ g.add_branch("out", "ground", [Resistor("bottom", 1000)])
 body = g.compile_body()
 out = body.user_to_spice_node["out"]
 project = body.to_project([
-    ".OP", PrintDirective("DC", [f"V({out})"], file="divider.csv", precision=17)
+    ".OP", PrintDirective("DC", [f"V({out})"], name="divider", precision=17)
 ])
 netlist = project.netlist
 print(netlist)
@@ -54,7 +54,7 @@ assert result.solved_graph(row=0).nodes["out"]["solved_voltage"] == 5
 ## Transient response
 
 ```python
-from xyce_py import Capacitor, CircuitGraph, Resistor, VoltageSource
+from xyce_py import Capacitor, CircuitGraph, MeasureDirective, Resistor, VoltageSource
 
 g = CircuitGraph()
 g.add_node("gnd", is_ground=True)
@@ -62,8 +62,10 @@ g.add_branch("in", "gnd", [VoltageSource("s", 0, transient="PULSE(0 1 5u 1u 1u 1
 g.add_branch("in", "out", [Resistor("r", 1000)])
 g.add_branch("out", "gnd", [Capacitor("c", "1n")])
 g.add_directive(".OPTIONS MEASURE MEASDGT=16")
-g.add_measurement("TRAN", "peak", lambda n: f"MAX V({n['out']})")
-result = g.simulate(".TRAN 1u 25u", precision=17, print_vars=lambda n: [f"V({n['out']})"])
+result = g.simulate(
+    ".TRAN 1u 25u", precision=17, print_vars=lambda n: [f"V({n['out']})"],
+    directives=[lambda n: MeasureDirective("TRAN", "peak", f"MAX V({n['out']})")],
+)
 print(result.translated_waveforms())
 print(result.measurements()["PEAK"].value)
 ```
@@ -76,7 +78,9 @@ Use TIME for physical time. A row index selects a sample on Xyce's adaptive grid
 
 A run uses a private temporary directory and removes it after loading the declared outputs. Pass `run_dir="runs/a"` to keep every file. The directory must be new or empty, so files of two runs never mix. A failed run keeps its files in either case. Inspect `XyceRunError.run_dir`, `stdout` and `stderr`.
 
-Graph measurements load all numbered reports before cleanup, including those produced by a step inside an include file. With multiple steps, select one by its original step number, for example `result.measurements("measurements[2]")`. A `TRAN_CONT` measurement named `Edge` has its own report. Read all crossings with `parse_measurement_records(result.output("measurements.edge").text)`. See the [migration guide](https://github.com/xuctang/xyce-py/blob/v2.0.0/docs/migration.md) for explicit output selection.
+`simulate` takes a `.OP`, `.TRAN`, `.AC`, `.DC` or `.NOISE` statement. For any other analysis use `g.compile_body().to_project([...])` with native text. `add_directive` adds to the circuit, and `directives` belongs to one run.
+
+With several steps, select one by its number, for example `result.measurements(step=2)`. A continuous measurement such as `TRAN_CONT` named `Edge` has a report of its own, and `result.outputs["edge"][0]` lists all its crossings in file order.
 
 ## Existing files and advanced analyses
 
@@ -95,7 +99,7 @@ R2 out 0 1000
 .END
 """, [OutputSpec("v", "v.csv")])
 for run in project.sweep([{"RTOP": 1000}, {"RTOP": 3000}], max_workers=2):
-    print(run.parameters, run.result.output("v").frame.iloc[0, 0])
+    print(run.parameters, run.result.outputs["v"].iloc[0, 0])
 ```
 
 The values of a point replace top-level `.PARAM` and `.GLOBAL_PARAM` definitions of the same name, also in included files. Parameters inside a subcircuit keep their scope.

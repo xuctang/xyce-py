@@ -38,7 +38,7 @@ Base for a two-terminal branch element.
 
 ### `CircuitGraph`
 
-`CircuitGraph(*, solver_params=None)`
+`CircuitGraph()`
 
 Build a circuit topology, compile it, and run it through XyceProject.
 
@@ -51,27 +51,18 @@ not modify graph topology during compilation.
 - `CircuitGraph.add_device(device, nodes)`
   Add an owned device and ordered terminals atomically.
 - `CircuitGraph.add_directive(directive)`
-  Append native text, a to_spice object, or a node-mapping renderer.
-- `CircuitGraph.add_measurement(analysis_type, name, expression)`
-  Add a graph measurement rendered once during compilation.
-
-  Ordinary results share the `measurements` report. A continuous mode
-  such as TRAN_CONT with name Edge produces `measurements.edge`.
-  Use MeasureDirective with add_directive for a native string expression.
+  Append native text, an object with to_spice(), or a function of the node mapping that returns one.
 - `CircuitGraph.add_node(node_id, is_ground=False)`
   Add a user node, optionally assigning the unique ground reference.
-- `CircuitGraph.add_parameter(name, value)`
-  Append a parameter. Compilation checks duplicates in the composed scope.
-- `CircuitGraph.compile_body(*, analysis_type=None)`
-  Compile one graph snapshot. Select analysis_type for mixed measurements.
-- `CircuitGraph.compile_project(directives, outputs=(), *, analysis_type=None)`
-  Compile a project without snapshots. Select analysis_type for mixed measurements.
-- `CircuitGraph.simulate(analysis, *, print_vars=None, outputs=(), precision=None, run_dir=None, xyce_path=None, timeout=None)`
-  Run one .OP, .TRAN, .AC or .DC statement and return graph snapshots.
+- `CircuitGraph.compile_body()`
+  Compile the present state of the circuit. Later edits do not change the body.
+- `CircuitGraph.simulate(analysis, *, print_vars=None, directives=(), outputs=(), precision=None, run_dir=None, xyce_path=None, timeout=None)`
+  Run one .OP, .TRAN, .AC, .DC or .NOISE statement and load its waveforms.
 
-  ``run_dir``, ``xyce_path`` and ``timeout`` have the meaning of XyceProject.run.
-- `CircuitGraph.solver_params`
-  Return the immutable canonical solver options.
+  ``print_vars`` defaults to the voltages of all nodes, for .NOISE together with ONOISE
+  and INOISE. ``directives`` belong to this run, for example its measurements. Use
+  ``compile_body().to_project()`` for other analyses. ``run_dir``, ``xyce_path`` and
+  ``timeout`` have the meaning of XyceProject.run.
 - `CircuitGraph.spice_directives`
   Return ordered declarations. Use compile_body().lines for resolved text.
 - `CircuitGraph.validate_connectivity()`
@@ -121,10 +112,16 @@ Give its size as instance parameters, such as ``parameters={"W": "10u", "L": "1u
 
 ### `MeasureDirective`
 
-`MeasureDirective(analysis_type, name, expression)`
+`MeasureDirective(analysis, name, expression)`
 
-A native measurement expression, without graph-name substitution.
+A measurement and the report that Xyce writes for its analysis.
 
+The analysis is TRAN, AC, DC, NOISE or FFT. All their measurements form the output
+``measurements``. A continuous mode such as TRAN_CONT records every event in a report
+of its own, and the output has the lowercase name of the measurement.
+
+- `MeasureDirective.output_spec()`
+  Return the report that holds this measurement.
 - `MeasureDirective.to_spice()`
 
 ### `MeasurementResult`
@@ -149,16 +146,15 @@ Base for a device with ordered terminals.
 
 `NetlistBody`
 
-Use CircuitGraph.compile_body() to obtain native lines, node maps and isolated circuit snapshots.
+The text of a compiled circuit, the outputs its directives declare and its node names.
 
-- `NetlistBody.measurement_analyses`
-  Return the selected graph measurement families for automatic collection.
-- `NetlistBody.output_specs`
-  Return the outputs declared by graph PRINT directives.
+Obtain it from CircuitGraph.compile_body().
+
 - `NetlistBody.to_project(directives, outputs=())`
-  Append native analysis directives and one .END to the selected body.
+  Append the directives of an analysis and .END.
 
-  Explicit text outputs for a measurement family select just those reports.
+  Print and measure directives declare their own outputs. ``outputs`` adds files
+  that native text writes.
 
 ### `OptionsDirective`
 
@@ -168,22 +164,17 @@ An immutable, case-insensitive Xyce option package.
 
 - `OptionsDirective.to_spice()`
 
-### `OutputArtifact`
-
-`OutputArtifact(spec, path, exists, frame=None, text=None)`
-
-Loaded output and its original path, which may have been cleaned up.
-
-
 ### `OutputSpec`
 
 `OutputSpec(name, path, kind='csv', required=True)`
 
-Declare a numeric waveform CSV or text file relative to the run directory.
+Declare a file that a run writes, relative to its directory.
 
-- `OutputSpec.csv(name, path, *, required=True)`
-- `OutputSpec.resolve_path(run_dir)`
-- `OutputSpec.text(name, path, *, required=True)`
+The kind decides what ``XyceProjectResult.outputs[name]`` holds: ``csv`` a numeric
+waveform table, ``text`` the text of the file, ``measurements`` the records of every
+step by step number. For measurements, ``path`` omits the step number, for example
+``circuit.cir.mt`` for transient reports. A missing optional file leaves no entry.
+
 
 ### `ParameterDirective`
 
@@ -195,14 +186,14 @@ A native parameter declaration in the surrounding scope.
 
 ### `PrintDirective`
 
-`PrintDirective(analysis_type, variables, *, file='output.csv', precision=None, name='waveforms')`
+`PrintDirective(analysis, variables, name='waveforms', precision=None)`
 
-Print CSV variables and declare the same file for project collection.
+Print variables to the numeric CSV file ``<name>.csv`` and declare it as the output ``name``.
 
-Precision is left to Xyce unless explicitly supplied.
+Precision is left to Xyce unless supplied.
 
 - `PrintDirective.output_spec()`
-  Return the required CSV output represented by this directive.
+  Return the CSV output that this directive writes.
 - `PrintDirective.to_spice()`
 
 ### `RawNTerminalDevice`
@@ -240,10 +231,8 @@ Native waveform columns are authoritative. Use translated_waveforms() for
 readable labels and solved_graph(row) to project one sampled solution.
 
 - `SolveResult.elapsed_sec`
-- `SolveResult.measurements(output_name='measurements')`
-  Parse a declared measurement text output.
-- `SolveResult.output(name)`
-  Return a declared output artifact by name.
+- `SolveResult.measurements(name='measurements', *, step=None)`
+  Return the measurements of one report by name.
 - `SolveResult.outputs`
 - `SolveResult.run_dir`
 - `SolveResult.solved_graph(row=0)`
@@ -325,18 +314,23 @@ Xyce parses the supplied text as written, including decks ending at EOF.
 
 Loaded outputs and process evidence of a successful run.
 
+``outputs`` maps each declared name to its table, text or measurement records by step.
+
 ``run_dir`` keeps the files of the run. It is None when the run used a private
 directory, which is removed after loading. For a point of a sweep, ``project`` is
 the swept project without the values of the point.
 
 - `XyceProjectResult.elapsed_sec`
   Wall time in seconds for the Xyce process, excluding output loading.
-- `XyceProjectResult.measurements(output_name='measurements')`
-  Parse a declared text output as Xyce measurements.
-- `XyceProjectResult.output(name)`
-  Return one declared output by its name.
+- `XyceProjectResult.measurements(name='measurements', *, step=None)`
+  Return the measurements of one report by name.
+
+  A run with several steps needs the step number. Use ``outputs[name][step]`` for the
+  records in file order, which also hold repeated events of a continuous measurement.
 - `XyceProjectResult.stderr`
 - `XyceProjectResult.stdout`
+- `XyceProjectResult.waveforms`
+  The output named ``waveforms``, which is the default of PrintDirective.
 
 ### `XyceRunError`
 
@@ -356,12 +350,6 @@ Find Xyce on PATH, then known installations in descending version order.
 `parse_measurement_records(measurement_text)`
 
 Return every measurement in file order, including repeated events and FAILED.
-
-### `parse_measurements`
-
-`parse_measurements(measurement_text)`
-
-Index one report by unique name. Use parse_measurement_records for repeated events.
 
 ### `read_csv_output`
 

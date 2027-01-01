@@ -21,7 +21,7 @@ C1 out 0 1n
 """,
         outputs=(
             OutputSpec("waveforms", "waveforms.csv"),
-            OutputSpec("measurements", "circuit.cir.mt0", "text"),
+            OutputSpec("measurements", "circuit.cir.mt", "measurements"),
         ),
     )
 
@@ -39,10 +39,11 @@ def test_measurement_preserves_node_identity_when_generated_names_collide():
     graph.add_branch("vin", "gnd", [VoltageSource("src", 10)])
     graph.add_branch("vin", "N_1", [Resistor("top", 1000)])
     graph.add_branch("N_1", "gnd", [Resistor("bottom", 1000)])
-    graph.add_measurement("TRAN", "input", lambda n: f"MAX V({n['vin']})")
-    graph.add_measurement("TRAN", "output", lambda n: f"MAX V({n['N_1']})")
 
-    result = graph.simulate(".TRAN 1u 2u")
+    result = graph.simulate(".TRAN 1u 2u", directives=[
+        lambda n: MeasureDirective("TRAN", "input", f"MAX V({n['vin']})"),
+        lambda n: MeasureDirective("TRAN", "output", f"MAX V({n['N_1']})"),
+    ])
 
     assert result.measurements()["INPUT"].value == pytest.approx(10)
     assert result.measurements()["OUTPUT"].value == pytest.approx(5)

@@ -3,25 +3,15 @@ from __future__ import annotations
 from collections.abc import Callable, Hashable, Iterable, Mapping
 from copy import deepcopy
 from os import PathLike
-from typing import cast
 
 import networkx as nx
 
-from ._spice import FrozenMapping, owned_items
+from ._spice import owned_items
 from ._spice import validate_non_empty_string as _validate_non_empty_string
-from .compiler import (
-    NetlistBody, _GraphMeasurement, _InternalNode, _NetlistCompiler,
-    _directive_text,
-)
-from .directives import (
-    DirectiveValue, MeasureDirective, OptionsDirective, ParameterDirective,
-    PrintDirective, _validate_spice_identifier, graph_measurement_mode, measurement_family,
-    MEASUREMENT_SUFFIXES,
-)
-from .elements import CircuitElement, NTerminalDevice, NodeRenderer
+from .compiler import NetlistBody, _InternalNode, _NetlistCompiler, directive_text
+from .directives import OutputSpec, PrintDirective
+from .elements import CircuitElement, NTerminalDevice
 from .models import SolveResult
-from .project import XyceProject
-from .outputs import OutputSpec
 
 
 PrintVariables = Iterable[str] | Callable[[Mapping[Hashable, str]], Iterable[str]]
@@ -31,20 +21,7 @@ class CircuitTopologyError(RuntimeError):
     """The graph lacks a unique ground or fails an explicit connectivity check."""
 
 
-def _normalize_solver_params(
-    solver_params: Mapping[str, Mapping[str, object]] | None,
-) -> tuple[OptionsDirective, ...]:
-    if solver_params is None:
-        return ()
-    if not isinstance(solver_params, Mapping):
-        raise TypeError("solver_params must be a mapping from option packages to option mappings.")
-    normalized: dict[str, OptionsDirective] = {}
-    for package, values in solver_params.items():
-        directive = OptionsDirective(package, cast(Mapping, values))
-        if directive.package in normalized:
-            raise ValueError(f"Duplicate solver option package: {directive.package!r}.")
-        normalized[directive.package] = directive
-    return tuple(normalized.values())
+_PRINT_TYPES = {".OP": "DC", ".DC": "DC", ".TRAN": "TRAN", ".AC": "AC", ".NOISE": "NOISE"}
 
 
 class CircuitGraph:
@@ -55,18 +32,9 @@ class CircuitGraph:
     not modify graph topology during compilation.
     """
 
-    def __init__(
-        self, *, solver_params: Mapping[str, Mapping[str, object]] | None = None,
-    ) -> None:
+    def __init__(self) -> None:
         self.G: nx.MultiDiGraph = nx.MultiDiGraph()
-        self._options = _normalize_solver_params(solver_params)
         self._spice_directives: list[object] = []
-
-    @property
-    def solver_params(self) -> Mapping[str, Mapping[str, str]]:
-        """Return the immutable canonical solver options."""
-        return FrozenMapping({option.package: cast(Mapping[str, str], option.values)
-                              for option in self._options})
 
     def _validate_user_node(self, node_id: Hashable) -> None:
         if node_id is None or not isinstance(node_id, Hashable):
@@ -126,86 +94,51 @@ class CircuitGraph:
         return tuple(self._spice_directives)
 
     def add_directive(self, directive: object) -> None:
-        """Append native text, a to_spice object, or a node-mapping renderer."""
-        if not callable(directive) and not isinstance(
-            directive, (MeasureDirective, _GraphMeasurement, ParameterDirective, PrintDirective, OptionsDirective)
-        ):
-            directive = _directive_text(directive)
+        """Append native text, an object with to_spice(), or a function of the node mapping that returns one."""
+        if not callable(directive):
+            directive_text(directive)
         self._spice_directives.append(directive)
 
-    def add_parameter(self, name: str, value: object) -> None:
-        """Append a parameter. Compilation checks duplicates in the composed scope."""
-        self.add_directive(ParameterDirective(name, cast(DirectiveValue, value)))
-
-    def add_measurement(self, analysis_type: str, name: str, expression: NodeRenderer) -> None:
-        """Add a graph measurement rendered once during compilation.
-
-        Ordinary results share the `measurements` report. A continuous mode
-        such as TRAN_CONT with name Edge produces `measurements.edge`.
-        Use MeasureDirective with add_directive for a native string expression.
-        """
-        if not callable(expression):
-            raise TypeError(
-                "expression must be a node-mapping renderer; "
-                "use add_directive(MeasureDirective(...)) for native measurement strings."
-            )
-        self.add_directive(_GraphMeasurement(
-            graph_measurement_mode(analysis_type), _validate_spice_identifier(name, "name"), expression,
-        ))
-
-    def compile_body(self, *, analysis_type: str | None = None) -> NetlistBody:
-        """Compile one graph snapshot. Select analysis_type for mixed measurements."""
-        return self._compiler(analysis_type).compile_body()
-
-    def _compiler(self, analysis_type: str | None) -> _NetlistCompiler:
+    def compile_body(self) -> NetlistBody:
+        """Compile the present state of the circuit. Later edits do not change the body."""
         self._validate_ground()
-        if analysis_type is None:
-            # Reject an ambiguous selection before invoking any measurement renderer.
-            kinds = {measurement_family(item.analysis_type) for item in self._spice_directives
-                     if isinstance(item, (_GraphMeasurement, MeasureDirective))}
-            if len(kinds.intersection(MEASUREMENT_SUFFIXES)) > 1:
-                raise ValueError("Select one measurement analysis with analysis_type.")
-        else:
-            analysis_type = measurement_family(graph_measurement_mode(analysis_type))
-        return _NetlistCompiler(self.G, (*self._options, *self._spice_directives), analysis_type)
-
-    def compile_project(
-        self, directives: Iterable[object], outputs: Iterable[OutputSpec] = (),
-        *, analysis_type: str | None = None,
-    ) -> XyceProject:
-        """Compile a project without snapshots. Select analysis_type for mixed measurements."""
-        return self._compiler(analysis_type).compile_project(directives, outputs)
+        return _NetlistCompiler(self.G, self._spice_directives).compile_body()
 
     def simulate(
         self,
         analysis: str,
         *,
         print_vars: PrintVariables | None = None,
+        directives: Iterable[object] = (),
         outputs: Iterable[OutputSpec] = (),
         precision: int | None = None,
         run_dir: str | PathLike[str] | None = None,
         xyce_path: str | PathLike[str] | None = None,
         timeout: float | None = None,
     ) -> SolveResult:
-        """Run one .OP, .TRAN, .AC or .DC statement and return graph snapshots.
+        """Run one .OP, .TRAN, .AC, .DC or .NOISE statement and load its waveforms.
 
-        ``run_dir``, ``xyce_path`` and ``timeout`` have the meaning of XyceProject.run.
+        ``print_vars`` defaults to the voltages of all nodes, for .NOISE together with ONOISE
+        and INOISE. ``directives`` belong to this run, for example its measurements. Use
+        ``compile_body().to_project()`` for other analyses. ``run_dir``, ``xyce_path`` and
+        ``timeout`` have the meaning of XyceProject.run.
         """
-        analysis = _validate_non_empty_string(analysis, "analysis").strip()
-        analysis_type = analysis.split(maxsplit=1)[0].upper()
-        if analysis_type not in {".OP", ".TRAN", ".AC", ".DC"}:
-            raise ValueError("analysis must start with one of: .OP, .TRAN, .AC, .DC.")
-        print_type = measurement_family(analysis_type[1:])
-        body = self._compiler(print_type).compile_body(standalone=False)
+        command = _validate_non_empty_string(analysis, "analysis").split(maxsplit=1)[0].upper()
+        if command not in _PRINT_TYPES:
+            raise ValueError(f"analysis must start with one of: {', '.join(_PRINT_TYPES)}.")
+        body = self.compile_body()
         variables: Iterable[str]
         if print_vars is None:
             variables = [f"V({node})" for node in body.user_to_spice_node.values() if node != "0"]
+            if command == ".NOISE":
+                variables += ["ONOISE", "INOISE"]
         elif callable(print_vars):
             variables = print_vars(body.user_to_spice_node)
         else:
             variables = print_vars
         project = body.to_project(
-            [analysis, PrintDirective(print_type, variables, precision=precision)], outputs,
+            [analysis.strip(), PrintDirective(_PRINT_TYPES[command], variables, precision=precision),
+             *owned_items(directives, "directives")], outputs,
         )
         result = project.run(run_dir=run_dir, xyce_path=xyce_path, timeout=timeout)
         return SolveResult(

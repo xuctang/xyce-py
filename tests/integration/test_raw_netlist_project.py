@@ -23,13 +23,13 @@ R2 2 0 1000
     result = project.run(run_dir=tmp_path / "run")
 
     assert (result.run_dir / "circuit.cir").read_bytes() == project.netlist.encode()
-    frame = result.outputs["waveforms"].frame
+    frame = result.outputs["waveforms"]
     assert len(frame) == 1
     assert frame.iloc[0]["V(1)"] == pytest.approx(10.0, abs=1e-4)
     assert frame.iloc[0]["V(2)"] == pytest.approx(5.0, abs=1e-2)
 
 
-def test_graph_compile_project_runs_generated_raw_project_with_real_xyce():
+def test_compiled_graph_runs_generated_raw_project_with_real_xyce():
     from xyce_py import CircuitGraph, Resistor, VoltageSource
 
     circuit = CircuitGraph()
@@ -39,7 +39,7 @@ def test_graph_compile_project_runs_generated_raw_project_with_real_xyce():
     circuit.add_branch("vout", "gnd", [Resistor("r2", 1000)])
     body = circuit.compile_body()
 
-    project = circuit.compile_project(
+    project = body.to_project(
         [
             ".OP",
             f".PRINT DC FORMAT=CSV FILE=compiled.csv V({body.user_to_spice_node['vout']})",
@@ -49,7 +49,7 @@ def test_graph_compile_project_runs_generated_raw_project_with_real_xyce():
 
     result = project.run()
 
-    frame = result.output("waveforms").frame
+    frame = result.outputs["waveforms"]
     assert len(frame) == 1
     assert frame.iloc[0]["V(N_2)"] == pytest.approx(5.0, abs=1e-2)
 

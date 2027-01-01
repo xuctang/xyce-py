@@ -8,13 +8,16 @@ from os import PathLike
 from pathlib import Path
 import shutil
 import tempfile
+from typing import Any
+
+import pandas as pd
 
 from ._spice import owned_items, validate_non_empty_string
 from ._subprocess import SweepProcesses, active_sweep
-from .directives import DirectiveValue, ParameterDirective
+from .directives import DirectiveValue, OutputSpec, ParameterDirective
 from .engine import XyceProcessResult, XyceRunError, _resolve_xyce_executable, run_xyce, validate_timeout
-from .measurements import MeasurementResult, parse_measurements
-from .outputs import OutputArtifact, OutputSpec, collect_output_artifacts, normalize_output_specs
+from .measurements import MeasurementResult, parse_measurement_records
+from .outputs import read_csv_output
 
 _DECK = "circuit.cir"
 
@@ -28,9 +31,33 @@ def _claim_directory(run_dir: str | PathLike[str]) -> Path:
     return directory
 
 
+def _load_outputs(directory: Path, specs: Iterable[OutputSpec]) -> dict[str, Any]:
+    outputs: dict[str, Any] = {}
+    for spec in specs:
+        path = directory / spec.path
+        if spec.kind == "measurements":
+            reports = {
+                int(number): file for file in path.parent.iterdir()
+                if file.name.startswith(path.name) and (number := file.name[len(path.name):]).isdecimal()
+            }
+            if reports:
+                outputs[spec.name] = {
+                    step: parse_measurement_records(reports[step].read_text(encoding="utf-8"))
+                    for step in sorted(reports)
+                }
+        elif path.exists():
+            outputs[spec.name] = (read_csv_output(path) if spec.kind == "csv"
+                                  else path.read_text(encoding="utf-8"))
+        if spec.required and spec.name not in outputs:
+            raise FileNotFoundError(f"Required Xyce output {spec.name!r} was not produced at {path}.")
+    return outputs
+
+
 @dataclass(frozen=True)
 class XyceProjectResult:
     """Loaded outputs and process evidence of a successful run.
+
+    ``outputs`` maps each declared name to its table, text or measurement records by step.
 
     ``run_dir`` keeps the files of the run. It is None when the run used a private
     directory, which is removed after loading. For a point of a sweep, ``project`` is
@@ -39,7 +66,7 @@ class XyceProjectResult:
 
     project: XyceProject = field(repr=False)
     execution: XyceProcessResult
-    outputs: Mapping[str, OutputArtifact]
+    outputs: Mapping[str, Any]
     run_dir: Path | None
 
     @property
@@ -55,16 +82,26 @@ class XyceProjectResult:
         """Wall time in seconds for the Xyce process, excluding output loading."""
         return self.execution.elapsed_sec
 
-    def output(self, name: str) -> OutputArtifact:
-        """Return one declared output by its name."""
-        return self.outputs[name]
+    @property
+    def waveforms(self) -> pd.DataFrame:
+        """The output named ``waveforms``, which is the default of PrintDirective."""
+        return self.outputs["waveforms"]
 
-    def measurements(self, output_name: str = "measurements") -> Mapping[str, MeasurementResult]:
-        """Parse a declared text output as Xyce measurements."""
-        artifact = self.output(output_name)
-        if artifact.text is None:
-            raise TypeError(f"Output {output_name!r} is not a text output artifact.")
-        return parse_measurements(artifact.text)
+    def measurements(self, name: str = "measurements", *, step: int | None = None) -> dict[str, MeasurementResult]:
+        """Return the measurements of one report by name.
+
+        A run with several steps needs the step number. Use ``outputs[name][step]`` for the
+        records in file order, which also hold repeated events of a continuous measurement.
+        """
+        reports = self.outputs[name]
+        if step is None:
+            if len(reports) != 1:
+                raise ValueError(f"Select one of the steps {list(reports)} of {name!r}.")
+            step, = reports
+        records = {record.name: record for record in reports[step]}
+        if len(records) != len(reports[step]):
+            raise ValueError(f"Report {name!r} repeats a measurement. Use outputs[{name!r}][{step}].")
+        return records
 
 
 @dataclass(frozen=True)
@@ -110,7 +147,12 @@ class XyceProject:
 
     def __post_init__(self) -> None:
         validate_non_empty_string(self.netlist, "netlist")
-        object.__setattr__(self, "outputs", normalize_output_specs(owned_items(self.outputs, "outputs")))
+        outputs = owned_items(self.outputs, "outputs")
+        if not all(isinstance(spec, OutputSpec) for spec in outputs):
+            raise TypeError("outputs must contain only OutputSpec instances.")
+        if len({spec.name for spec in outputs}) != len(outputs):
+            raise ValueError(f"Duplicate output name in {[spec.name for spec in outputs]}.")
+        object.__setattr__(self, "outputs", outputs)
 
     def run(
         self,
@@ -146,7 +188,7 @@ class XyceProject:
         message = f"Xyce failed (code {execution.returncode}).\n{execution.stdout}\n{execution.stderr}"
         if execution.returncode == 0:
             try:
-                outputs = collect_output_artifacts(directory, self.outputs)
+                outputs = _load_outputs(directory, self.outputs)
             except (OSError, ValueError) as exc:
                 cause = exc
                 message = f"Unable to load Xyce project outputs: {exc}"

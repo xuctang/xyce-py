@@ -34,7 +34,7 @@ def test_documented_hb_directives_run_periodic_divider():
         ".END",
     ]), (OutputSpec("harmonics", "hb.csv"),))
     result = project.run()
-    frame = result.output("harmonics").frame
+    frame = result.outputs["harmonics"]
     assert list(frame["FREQ"]) == [index * 1e9 for index in range(-5, 6)]
     for _, row in frame.iterrows():
         source = complex(row["Re(V(IN))"], row["Im(V(IN))"])
@@ -59,7 +59,7 @@ def test_documented_step_directive_runs_every_divider_value():
         ".END",
     ]), (OutputSpec("steps", "step.csv"),))
     result = project.run()
-    frame = result.output("steps").frame
+    frame = result.outputs["steps"]
     assert list(frame["{RLOAD}"]) == list(range(1000, 10001, 1000))
     for _, row in frame.iterrows():
         assert row["V(OUT)"] == pytest.approx(10 * 1000 / (row["{RLOAD}"] + 1000), rel=1e-7)

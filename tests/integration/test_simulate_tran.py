@@ -4,14 +4,15 @@ import math
 
 import pytest
 
-from xyce_py import Capacitor, CircuitGraph, Inductor, Resistor, VoltageSource
+from xyce_py import Capacitor, CircuitGraph, Inductor, MeasureDirective, OptionsDirective, Resistor, VoltageSource
 
 
 pytestmark = pytest.mark.xyce
 
 
 def test_simulate_tran_rc_charge_real_xyce():
-    circuit = CircuitGraph(solver_params={"TIMEINT": {"RELTOL": "1e-7", "ABSTOL": "1e-10"}})
+    circuit = CircuitGraph()
+    circuit.add_directive(OptionsDirective("TIMEINT", {"RELTOL": "1e-7", "ABSTOL": "1e-10"}))
     circuit.add_node("gnd", is_ground=True)
     circuit.add_branch("vin", "gnd", [VoltageSource("src", 0.0, transient="PULSE(0 1 0 1u 1u 10m 20m)")])
     circuit.add_branch("vin", "vout", [Resistor("r1", 1000)])
@@ -74,9 +75,9 @@ def test_simulate_tran_collects_measurement_output_real_xyce():
     )
     circuit.add_branch("vin", "vout", [Resistor("r1", 1000)])
     circuit.add_branch("vout", "gnd", [Capacitor("c1", "1n")])
-    circuit.add_measurement("TRAN", "max_out", lambda n: f"MAX V({n['vout']})")
 
-    result = circuit.simulate(".TRAN 1n 20n")
+    result = circuit.simulate(".TRAN 1n 20n", directives=[
+        lambda n: MeasureDirective("TRAN", "max_out", f"MAX V({n['vout']})")])
     measurements = result.measurements()
 
     assert "MAX_OUT" in measurements

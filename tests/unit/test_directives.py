@@ -1,16 +1,14 @@
 from __future__ import annotations
 from collections.abc import Mapping
 import pytest
-from xyce_py import MeasureDirective, OptionsDirective, ParameterDirective, PrintDirective
-from xyce_py import CircuitGraph
-from xyce_py import Resistor, VoltageSource
+from xyce_py import MeasureDirective, OptionsDirective, OutputSpec, ParameterDirective, PrintDirective
 pytestmark = pytest.mark.unit
 
 
-@pytest.mark.parametrize("file", ["output.csv ", "out.csv;memo", "out file.csv", 'out".csv', "out{a}.csv", "out.csv,other"])
-def test_print_file_must_be_one_lossless_native_token(file):
+@pytest.mark.parametrize("name", ["out ", "out;memo", "out file", 'out"', "out{a}", "out,other"])
+def test_print_name_must_be_one_native_filename_token(name):
     with pytest.raises(ValueError, match="token"):
-        PrintDirective("DC", ["V(1)"], file=file)
+        PrintDirective("DC", ["V(1)"], name=name)
 
 
 @pytest.mark.parametrize("variables", [
@@ -36,9 +34,9 @@ def test_option_value_cannot_change_following_settings(value):
 
 
 @pytest.mark.parametrize("directive", [PrintDirective, MeasureDirective])
-def test_analysis_type_is_one_normalized_marker(directive):
+def test_analysis_is_one_normalized_marker(directive):
     args = (["V(1)"],) if directive is PrintDirective else ("peak", "MAX V(1)")
-    assert directive(" tran_cont ", *args).analysis_type == "TRAN_CONT"
+    assert directive(" tran_cont ", *args).analysis == "TRAN_CONT"
     with pytest.raises(ValueError):
         directive("TRAN FILE=other", *args)
 
@@ -90,23 +88,37 @@ def test_options_directive_rejects_duplicate_names_from_mapping_items():
         OptionsDirective('NONLIN', DuplicateOptionMapping())
 
 def test_print_directive_emits_csv_file_print_line():
-    directive = PrintDirective('dc', ['V(1)', 'I(V1)'], file='nested/output.csv')
-    assert directive.to_spice() == '.PRINT DC FORMAT=CSV FILE=nested/output.csv V(1) I(V1)'
+    directive = PrintDirective('dc', ['V(1)', 'I(V1)'], name='nested/output', precision=17)
+    assert directive.to_spice() == '.PRINT DC FORMAT=CSV FILE=nested/output.csv PRECISION=17 V(1) I(V1)'
+    assert directive.output_spec() == OutputSpec('nested/output', 'nested/output.csv')
 
-@pytest.mark.parametrize('analysis_type', ['', ' ', '.DC', None, 3])
-def test_print_directive_rejects_invalid_analysis_types(analysis_type):
+@pytest.mark.parametrize('analysis', ['', ' ', '.DC', None, 3])
+def test_print_directive_rejects_invalid_analysis(analysis):
     with pytest.raises((TypeError, ValueError)):
-        PrintDirective(analysis_type, ['V(1)'])
+        PrintDirective(analysis, ['V(1)'])
 
 @pytest.mark.parametrize('variables', [[], (), 'V(1)', ['V(1)', ''], ['V(1)', 3]])
 def test_print_directive_rejects_invalid_variables(variables):
     with pytest.raises((TypeError, ValueError)):
         PrintDirective('DC', variables)
 
-@pytest.mark.parametrize('bad_file', ['', ' ', '.', '../output.csv', '/tmp/output.csv'])
-def test_print_directive_rejects_invalid_output_file_paths(bad_file):
+@pytest.mark.parametrize('bad_name', ['', ' ', '../output', '/tmp/output'])
+def test_print_directive_rejects_names_outside_the_run_directory(bad_name):
     with pytest.raises(ValueError):
-        PrintDirective('DC', ['V(1)'], file=bad_file)
+        PrintDirective('DC', ['V(1)'], name=bad_name)
+
+@pytest.mark.parametrize("analysis,name,path", [
+    ("TRAN", "measurements", "circuit.cir.mt"), ("FFT", "measurements", "circuit.cir.mt"),
+    ("ac", "measurements", "circuit.cir.ma"), ("NOISE", "measurements", "circuit.cir.ma"),
+    ("DC", "measurements", "circuit.cir.ms"), ("TRAN_CONT", "edge", "circuit.cir_edge.mt"),
+    ("NOISE_CONT", "edge", "circuit.cir_edge.ma"),
+])
+def test_measure_directive_declares_its_report(analysis, name, path):
+    assert MeasureDirective(analysis, "Edge", "MAX V(1)").output_spec() == OutputSpec(name, path, "measurements")
+
+def test_measure_directive_names_the_way_for_unknown_analyses():
+    with pytest.raises(ValueError, match="OutputSpec"):
+        MeasureDirective("HB", "peak", "MAX V(1)")
 
 def test_measure_directive_preserves_expression_text():
     directive = MeasureDirective('tran', 'rise_time', 'TRIG V(out) VAL=0.1 RISE=1 TARG V(out) VAL=0.9 RISE=1')
@@ -117,62 +129,9 @@ def test_measure_directive_rejects_invalid_expression(bad_expression):
     with pytest.raises((TypeError, ValueError)):
         MeasureDirective('TRAN', 'rise_time', bad_expression)
 
-def test_circuit_graph_add_parameter_appends_param_directive_before_compiled_elements():
-    circuit = CircuitGraph()
-    circuit.add_node('gnd', is_ground=True)
-    circuit.add_parameter('RLOAD', '1k')
-    circuit.add_branch('vin', 'gnd', [VoltageSource('src', 5.0)])
-    circuit.add_branch('vin', 'gnd', [Resistor('load', '{RLOAD}')])
-    netlist = '\n'.join(circuit.compile_body().lines)
-    assert '.PARAM RLOAD=1k' in netlist
-    assert netlist.index('.PARAM RLOAD=1k') < netlist.index('V_src')
-
-def test_circuit_graph_add_parameter_uses_parameter_directive_contract():
-    circuit = CircuitGraph()
-    with pytest.raises(ValueError, match='name must be a SPICE identifier'):
-        circuit.add_parameter('bad-name', '1k')
-
-
-def test_fragment_cannot_terminate_composition_early():
-    graph = CircuitGraph()
-    graph.add_node("g", True)
-    graph.add_branch("v", "g", [VoltageSource("s", 1)])
-    with pytest.raises(ValueError, match="END"):
-        graph.compile_project([".OP", ".END; hidden", ".INVALID"])
-
-
-def test_settings_do_not_silently_override_managed_option():
-    graph = CircuitGraph(solver_params={"DEVICE": {"GMIN": 1e-12}})
-    graph.add_node("g", True)
-    graph.add_branch("v", "g", [VoltageSource("s", 1)])
-    with pytest.raises(ValueError, match="(?i)gmin"):
-        graph.compile_project([".OP", ".OPTIONS device\n+ gmin=1e-3"])
-
-
 def test_sweep_parameter_cannot_introduce_a_second_statement():
     with pytest.raises(ValueError):
         ParameterDirective("B", "2\n.END")
-
-
-def test_composed_parameter_subclass_cannot_end_the_deck():
-    class InvalidParameter(ParameterDirective):
-        def to_spice(self):
-            return ".PARAM x=1\n.END; short circuit"
-
-    graph = CircuitGraph()
-    graph.add_node("g", True)
-    graph.add_directive(InvalidParameter("x", 1))
-    with pytest.raises(ValueError, match="END"):
-        graph.compile_project([".OP"])
-
-
-def test_continuation_after_element_cannot_extend_a_parameter():
-    graph = CircuitGraph()
-    graph.add_node("g", True)
-    graph.add_branch("v", "g", [Resistor("load", 1000)])
-    graph.add_parameter("TEMP", 1)
-    project = graph.compile_project(["+ TEMP=25", ".OP"])
-    assert "R_load N_1 0 1000\n+ TEMP=25" in project.netlist
 
 
 @pytest.mark.parametrize("value", ["1,B=3", "1 b = 3", "{IF(X==1,2,3)},b=4"])

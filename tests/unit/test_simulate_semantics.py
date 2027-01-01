@@ -24,24 +24,24 @@ def graph(xyce_stub, monkeypatch):
 
 @pytest.mark.parametrize("command, print_type", [
     (".OP", "DC"), (".TRAN 1u 1m", "TRAN"),
-    (".AC DEC 10 1 1e6", "AC"), (".DC V_src 1 3 1", "DC"),
+    (".AC DEC 10 1 1e6", "AC"), (".NOISE V(N_1) V_src DEC 10 1 1e6", "NOISE"), (".DC V_src 1 3 1", "DC"),
     ("  .op  ", "DC"),
 ])
 def test_simulation_uses_project_and_loads_declared_waveforms(graph, command, print_type):
     result = graph.simulate(command)
-    assert f".PRINT {print_type} FORMAT=CSV FILE=output.csv V(N_1) V(N_2)" in result.netlist
+    assert f".PRINT {print_type} FORMAT=CSV FILE=waveforms.csv V(N_1) V(N_2)" in result.netlist
     assert result.netlist.count(".PRINT") == 1
     assert result.netlist.count("\n.END\n") == 1
-    assert result.waveforms.iloc[0].tolist() == [10, 5]
+    assert result.waveforms.iloc[0].tolist()[:2] == [10, 5]
     assert result.stdout.strip() == "solver stdout"
     assert result.stderr.strip() == "solver stderr"
     assert result.run_dir is None
-    assert result.output("waveforms").frame is result.waveforms
+    assert result.outputs["waveforms"] is result.waveforms
 
 
 def test_optional_attachments_are_loaded_before_cleanup(graph):
     result = graph.simulate(".OP", outputs=[OutputSpec("notes", "notes.txt", "text")])
-    assert result.output("notes").text == "attached diagnostics"
+    assert result.outputs["notes"] == "attached diagnostics"
 
 
 def test_run_directory_is_passed_to_the_project(graph, tmp_path):
@@ -53,10 +53,10 @@ def test_same_mapping_renders_print_behavior_measurement_and_initial_condition(g
     graph.add_branch("behavior", "gnd", [
         BehavioralSource("b", lambda n: f"V({n['out']})", "V"),
     ])
-    graph.add_measurement("TRAN", "peak", lambda n: f"MAX V({n['out']})")
     graph.add_directive(lambda n: f".IC V({n['out']})=0")
     result = graph.simulate(
-        ".TRAN 1u 1m", print_vars=lambda n: iter([f"V({n['out']})", f"V({n['vin']},{n['out']})"])
+        ".TRAN 1u 1m", print_vars=lambda n: iter([f"V({n['out']})", f"V({n['vin']},{n['out']})"]),
+        directives=[lambda n: MeasureDirective("TRAN", "peak", f"MAX V({n['out']})")],
     )
     assert "B_b N_3 0 V={V(N_2)}" in result.netlist
     assert ".IC V(N_2)=0" in result.netlist
@@ -101,7 +101,7 @@ def test_project_failure_keeps_evidence_without_graph_updates(graph):
     assert all("solved_voltage" not in data for _, data in graph.G.nodes(data=True))
 
 
-@pytest.mark.parametrize("command", ["OP", ".NOISE V(N_1) V_src DEC 10 1 1e6", "", " "])
+@pytest.mark.parametrize("command", ["OP", ".HB 1e9", "", " "])
 def test_invalid_analysis_does_not_launch(graph, command, monkeypatch):
     monkeypatch.setattr("xyce_py.project.run_xyce", lambda *a, **k: pytest.fail("launched"))
     with pytest.raises((TypeError, ValueError)):
@@ -117,20 +117,18 @@ def test_invalid_print_variables_fail_before_launch(graph, variables, monkeypatc
         graph.simulate(".OP", print_vars=variables)
 
 
-@pytest.mark.parametrize("command,analysis,suffix", [
-    (".OP", "DC", "ms0"), (".TRAN 1u 1m 1n", "TRAN", "mt0"),
-    (".AC LIN 5 1 10", "AC", "ma0"), (".DC V_src 1 3 1", "DC", "ms0"),
+@pytest.mark.parametrize("command,analysis", [
+    (".OP", "DC"), (".TRAN 1u 1m 1n", "TRAN"), (".AC LIN 5 1 10", "AC"), (".DC V_src 1 3 1", "DC"),
 ])
-def test_analysis_selects_measurements_and_print_precision(graph, command, analysis, suffix):
-    for kind in ("TRAN", "AC", "DC"):
-        graph.add_measurement(kind, "peak", lambda n: f"MAX V({n['out']})")
-        graph.add_directive(MeasureDirective(kind, "low", "MIN V(N_1)"))
-    result = graph.simulate(command, precision=16)
-    assert "FILE=output.csv PRECISION=16 V(N_1)" in result.netlist
-    assert result.netlist.count(".MEASURE") == 2
-    assert f".MEASURE {analysis} peak MAX V(N_2)" in result.netlist
-    assert f".MEASURE {analysis} low MIN V(N_1)" in result.netlist
-    assert result.output("measurements").path.name == f"circuit.cir.{suffix}"
+def test_directives_of_a_run_do_not_stay_on_the_graph(graph, command, analysis):
+    result = graph.simulate(command, precision=16, directives=[MeasureDirective(analysis, "peak", "MAX V(N_2)")])
+    assert "FILE=waveforms.csv PRECISION=16 V(N_1)" in result.netlist
+    assert result.measurements()["peak"].value == 0.5
+    assert ".MEASURE" not in graph.simulate(command).netlist
+
+
+def test_noise_prints_the_noise_densities_with_the_node_voltages(graph):
+    assert "V(N_1) V(N_2) ONOISE INOISE" in graph.simulate(".NOISE V(N_2) V_src DEC 10 1 1e6").netlist
 
 
 def test_projection_rejects_stale_unsampled_voltage(graph):

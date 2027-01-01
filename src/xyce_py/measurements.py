@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 
 from ._spice import validate_non_empty_string as _validate_non_empty_string
 
@@ -46,16 +44,3 @@ def parse_measurement_records(measurement_text: str) -> tuple[MeasurementResult,
         value_text = _validate_non_empty_string(value_text, f"measurement line {line_number} value")
         records.append(MeasurementResult(name, value_text, _parse_measurement_value(value_text)))
     return tuple(records)
-
-
-def parse_measurements(measurement_text: str) -> Mapping[str, MeasurementResult]:
-    """Index one report by unique name. Use parse_measurement_records for repeated events."""
-    measurements: dict[str, MeasurementResult] = {}
-    for record in parse_measurement_records(measurement_text):
-        if record.name in measurements:
-            raise ValueError(
-                f"Duplicate measurement name: {record.name!r}. "
-                "Use parse_measurement_records for repeated events."
-            )
-        measurements[record.name] = record
-    return MappingProxyType(measurements)

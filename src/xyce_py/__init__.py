@@ -1,12 +1,12 @@
 """Build, compile and run Xyce circuits."""
 
 from .compiler import NetlistBody
-from .directives import MeasureDirective, OptionsDirective, ParameterDirective, PrintDirective
+from .directives import MeasureDirective, OptionsDirective, OutputSpec, ParameterDirective, PrintDirective
 from .engine import XyceProcessResult, XyceRunError, run_xyce, find_xyce_executable
 from .graph import CircuitGraph, CircuitTopologyError
-from .measurements import MeasurementResult, parse_measurements, parse_measurement_records
+from .measurements import MeasurementResult, parse_measurement_records
 from .project import SweepRunResult, XyceProject, XyceProjectResult
-from .outputs import OutputArtifact, OutputSpec, read_csv_output
+from .outputs import read_csv_output
 from .elements import (
     BJT, MOSFET, BehavioralSource, Capacitor, CircuitElement, CurrentSource, Diode, Inductor, NTerminalDevice,
     RawNTerminalDevice, RawTwoTerminalElement, Resistor, Subcircuit, VoltageSource,
@@ -29,7 +29,6 @@ __all__ = [
     "NTerminalDevice",
     "NetlistBody",
     "OptionsDirective",
-    "OutputArtifact",
     "OutputSpec",
     "ParameterDirective",
     "PrintDirective",
@@ -46,7 +45,6 @@ __all__ = [
     "XyceRunError",
     "find_xyce_executable",
     "parse_measurement_records",
-    "parse_measurements",
     "read_csv_output",
     "run_xyce",
 ]

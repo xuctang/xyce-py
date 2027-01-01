@@ -7,7 +7,7 @@ import pytest
 
 from xyce_py import CircuitGraph
 from xyce_py import BJT, BehavioralSource, Resistor
-from xyce_py import OptionsDirective, PrintDirective
+from xyce_py import MeasureDirective, PrintDirective
 
 pytestmark = pytest.mark.unit
 
@@ -41,26 +41,15 @@ def test_internal_device_terminal_is_rejected_atomically():
     assert graph.compile_body().lines == before
 
 
-def test_options_are_read_only_case_insensitive_and_owned():
-    values = {'nonlin': {'reltol': 1e-4}}
-    graph = CircuitGraph(solver_params=values)
-    values['nonlin']['reltol'] = 1
-    assert graph.solver_params['NONLIN']['RELTOL'] == '0.0001'
-    with pytest.raises(TypeError):
-        graph.solver_params['NONLIN']['RELTOL'] = '2'
-    with pytest.raises(ValueError):
-        OptionsDirective('NONLIN', {'RelTol': 1, 'RELTOL': 2})
-
-
 def test_one_mapping_renders_behavior_measurement_and_project():
     graph = circuit()
     graph.add_branch('copy', 'gnd', [BehavioralSource('copy', lambda n: f"V({n['out']})", 'V')])
-    graph.add_measurement('TRAN', 'peak', lambda n: f"MAX V({n['copy']})")
     body = graph.compile_body()
-    project = body.to_project(['.TRAN 1u 1m', PrintDirective('TRAN', [f"V({body.user_to_spice_node['out']})"])])
+    project = body.to_project(['.TRAN 1u 1m', lambda n: PrintDirective('TRAN', [f"V({n['out']})"]),
+                               lambda n: MeasureDirective('TRAN', 'peak', f"MAX V({n['copy']})")])
     assert 'B_copy N_2 0 V={V(N_1)}' in project.netlist
-    assert project.netlist.count('.MEASURE TRAN peak MAX V(N_2)') == 1
-    assert project.outputs[0].name == 'waveforms'
+    assert '.PRINT TRAN FORMAT=CSV FILE=waveforms.csv V(N_1)\n.MEASURE TRAN peak MAX V(N_2)\n.END\n' in project.netlist
+    assert [spec.name for spec in project.outputs] == ['waveforms', 'measurements']
     pickle.loads(pickle.dumps(body))
 
 
@@ -76,12 +65,11 @@ def test_raw_directives_keep_order_and_do_not_guess_graph_names():
 @pytest.mark.parametrize("renderer", [True, False])
 def test_graph_print_retains_declared_file(renderer):
     graph = circuit()
-    declaration = PrintDirective("TRAN", ["V(N_1)"], file="custom.csv")
+    declaration = PrintDirective("TRAN", ["V(N_1)"], name="custom")
     graph.add_directive((lambda mapping: declaration) if renderer else declaration)
-    for project in (graph.compile_project([".TRAN 1u 1m"]),
-                    graph.compile_body().to_project([".TRAN 1u 1m"])):
-        assert project.outputs == (declaration.output_spec(),)
-        assert project.netlist.count("custom.csv") == 1
+    project = graph.compile_body().to_project([".TRAN 1u 1m"])
+    assert project.outputs == (declaration.output_spec(),)
+    assert project.netlist.count("custom.csv") == 1
 
 
 def test_native_block_keeps_indentation():
@@ -111,7 +99,7 @@ def test_behavioral_callback_is_resolved_once_per_compilation():
     body = pickle.loads(pickle.dumps(graph.compile_body()))
     assert equation.calls == 1
     assert source.equation is equation
-    next_deck = graph.compile_project([".OP"]).netlist
+    next_deck = graph.compile_body().to_project([".OP"]).netlist
     assert "2*V(N_1)" in next_deck
     assert "R_load N_1 0 2000" in next_deck
     assert "R_load N_1 0 1000" in body.lines

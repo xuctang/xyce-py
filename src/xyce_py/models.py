@@ -4,7 +4,7 @@ from collections.abc import Hashable, Mapping
 from copy import deepcopy
 from pathlib import Path
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import networkx as nx
 import pandas as pd
@@ -12,7 +12,7 @@ import pandas as pd
 from ._spice import FrozenMapping
 from .elements import BehavioralSource
 from .measurements import MeasurementResult
-from .outputs import OutputArtifact, native_waveform_columns
+from .outputs import native_waveform_columns
 from ._solutions import node_voltage_updates_from_waveforms, translated_column_name
 
 if TYPE_CHECKING:
@@ -49,13 +49,10 @@ class SolveResult:
 
     @property
     def waveforms(self) -> pd.DataFrame:
-        frame = self.output("waveforms").frame
-        if frame is None:
-            raise TypeError("The waveforms output must be CSV.")
-        return frame
+        return self.project_result.waveforms
 
     @property
-    def outputs(self) -> Mapping[str, OutputArtifact]:
+    def outputs(self) -> Mapping[str, Any]:
         return self.project_result.outputs
 
     @property
@@ -107,10 +104,6 @@ class SolveResult:
             solved_graph.nodes[user_node_id]["solved_voltage"] = value
         return solved_graph
 
-    def output(self, name: str) -> OutputArtifact:
-        """Return a declared output artifact by name."""
-        return self.project_result.output(name)
-
-    def measurements(self, output_name: str = "measurements") -> Mapping[str, MeasurementResult]:
-        """Parse a declared measurement text output."""
-        return self.project_result.measurements(output_name)
+    def measurements(self, name: str = "measurements", *, step: int | None = None) -> dict[str, MeasurementResult]:
+        """Return the measurements of one report by name."""
+        return self.project_result.measurements(name, step=step)

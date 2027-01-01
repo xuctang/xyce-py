@@ -149,26 +149,3 @@ def test_device_and_hidden_keys_are_separate_from_user_strings():
     for key in internal:
         with pytest.raises(ValueError):
             graph.add_node(key)
-
-
-@pytest.mark.parametrize("bad_params", [[("NONLIN", {"RELTOL": 1})], {"RELTOL": 1}, {"NONLIN": {}}, {"NONLIN": {"": 1}}, {"NONLIN": {"RELTOL": True}}])
-def test_invalid_solver_option_shapes_are_rejected(bad_params):
-    with pytest.raises((TypeError, ValueError)):
-        CircuitGraph(solver_params=bad_params)
-
-
-def test_duplicate_option_packages_are_case_insensitive():
-    with pytest.raises(ValueError, match="Duplicate"):
-        CircuitGraph(solver_params={"nonlin": {"RELTOL": 1}, "NONLIN": {"ABSTOL": 2}})
-
-
-def test_measurement_renderer_preserves_native_text_and_validates_names():
-    graph = CircuitGraph()
-    graph.add_node("gnd", is_ground=True)
-    graph.add_branch("out", "gnd", [Resistor("r", 1)])
-    with pytest.raises(ValueError):
-        graph.add_measurement(".TRAN", "peak", lambda n: "MAX V(1)")
-    with pytest.raises(TypeError, match="renderer"):
-        graph.add_measurement("TRAN", "peak", "MAX V(out)")
-    graph.add_measurement("TRAN", "peak", lambda n: f"MAX V({n['out']})")
-    assert ".MEASURE TRAN peak MAX V(N_1)" in graph.compile_body().lines

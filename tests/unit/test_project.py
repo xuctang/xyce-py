@@ -36,12 +36,12 @@ def test_invalid_projects_are_rejected(arguments, error):
 def test_private_run_loads_outputs_and_leaves_no_files(python_solver, private_runs):
     project = XyceProject(DECK, [WAVE])
     result = project.run(xyce_path=python_solver)
-    assert result.output("wave").frame.iloc[0, 0] == 2
+    assert result.outputs["wave"].iloc[0, 0] == 2
     assert result.stdout.strip() == "log"
     assert result.project is project
     assert result.run_dir is None
     assert list(private_runs.iterdir()) == []
-    assert pickle.loads(pickle.dumps(result)).output("wave").frame.equals(result.output("wave").frame)
+    assert pickle.loads(pickle.dumps(result)).outputs["wave"].equals(result.outputs["wave"])
 
 
 def test_run_directory_keeps_the_exact_deck_and_all_files(python_solver, tmp_path, private_runs):
@@ -115,7 +115,7 @@ def test_launch_error_names_the_run_directory(tmp_path):
 def test_optional_output_may_be_absent_but_not_damaged(python_solver, tmp_path):
     optional = OutputSpec("wave", "wave.csv", required=False)
     absent = XyceProject("# title\npass\n", [optional]).run(xyce_path=python_solver)
-    assert not absent.output("wave").exists
+    assert absent.outputs == {}
     damaged = XyceProject("# title\nopen('wave.csv', 'w').write('A,B\\n1\\n')\n", [optional])
     with pytest.raises(XyceRunError):
         damaged.run(xyce_path=python_solver)
@@ -124,7 +124,7 @@ def test_optional_output_may_be_absent_but_not_damaged(python_solver, tmp_path):
 def test_directories_of_declared_outputs_are_created(python_solver):
     deck = "# title\nopen('a/b/wave.csv', 'w').write('A\\n1\\n')\n"
     result = XyceProject(deck, [OutputSpec("wave", "a/b/wave.csv")]).run(xyce_path=python_solver)
-    assert result.output("wave").frame.iloc[0, 0] == 1
+    assert result.outputs["wave"].iloc[0, 0] == 1
 
 
 @pytest.mark.parametrize("arguments", [{"xyce_path": "missing/Xyce"}, {"timeout": float("nan"), "xyce_path": sys.executable}])

@@ -7,8 +7,7 @@ import pytest
 
 from xyce_py import (
     CircuitGraph, Resistor, VoltageSource, OutputSpec, XyceProject, MeasureDirective,
-    BehavioralSource, Capacitor, Subcircuit, PrintDirective,
-    read_csv_output, run_xyce, parse_measurement_records,
+    BehavioralSource, Capacitor, ParameterDirective, Subcircuit, read_csv_output, run_xyce,
 )
 
 pytestmark = pytest.mark.xyce
@@ -55,7 +54,7 @@ C1 out 0 1u IC=0
 .PRINT TRAN FORMAT=CSV PRECISION=16 FILE=trace.csv V(in,out) V(out) V(in)
 .END
 """, (OutputSpec("rc", "trace.csv"),))
-    frame = project.run().output("rc").frame
+    frame = project.run().outputs["rc"]
     assert min(abs(frame.TIME - 0.0005)) < 1e-12
     assert frame["V(OUT)"].iloc[-1] == pytest.approx(1 - math.exp(-1), abs=1e-5)
     assert (frame["V(IN,OUT)"] + frame["V(OUT)"]).tolist() == pytest.approx(frame["V(IN)"].tolist())
@@ -89,11 +88,11 @@ R2 out 0 2
 .PRINT TRAN FORMAT=CSV FILE=t.csv V(out)
 .END
 """, (OutputSpec("waves", "t.csv"),
-      *(OutputSpec(str(i), f"circuit.cir.mt{i}", "text") for i in range(3))))
+      OutputSpec("measurements", "circuit.cir.mt", "measurements")))
     result = project.run()
-    assert [result.measurements(str(i))["PEAK"].value for i in range(3)] == pytest.approx(
+    assert [result.measurements(step=i)["PEAK"].value for i in range(3)] == pytest.approx(
         [2 / 3, 0.5, 0.4], rel=1e-6)
-    assert (result.output("waves").frame.TIME == 0).sum() == 3
+    assert (result.outputs["waves"].TIME == 0).sum() == 3
 
 
 @pytest.mark.parametrize(("command", "analysis", "variable", "expected"), [
@@ -101,14 +100,15 @@ R2 out 0 2
     (".DC V_src 0 2 1", "DC", "V", 2),
     (".OP", "DC", "V", None),
     (".TRAN 1u 3u", "TRAN", "V", 2),
+    (".NOISE V(N_1) V_src LIN 3 1 10", "NOISE", "VM", 1),
 ])
 def test_graph_measurement_files(command, analysis, variable, expected):
     graph = CircuitGraph()
     graph.add_node("g", is_ground=True)
     graph.add_branch("a", "g", [VoltageSource("src", 2, ac=1)])
     graph.add_branch("a", "g", [Resistor("load", 1000)])
-    graph.add_measurement(analysis, "peak", lambda nodes: f"MAX {variable}({nodes['a']})")
-    result = graph.simulate(command)
+    result = graph.simulate(command, directives=[
+        lambda nodes: MeasureDirective(analysis, "peak", f"MAX {variable}({nodes['a']})")])
     assert result.netlist.count(".MEASURE") == 1
     peak = result.measurements()["PEAK"]
     if expected is None:
@@ -132,7 +132,7 @@ B1 v 0 I={{V(v)*V(v)*V(v)-V(v)-V(x)}}
 .PRINT DC FORMAT=CSV FILE=roots.csv PRECISION=16 V(x) V(v)
 .END
 """, (OutputSpec("roots", "roots.csv"),))
-        frame = project.run().output("roots").frame
+        frame = project.run().outputs["roots"]
         x, v = frame["V(X)"], frame["V(V)"]
         assert x.tolist() == values
         # Residual at Xyce's default DC convergence settings.
@@ -168,9 +168,9 @@ def test_internal_ground_of_single_terminal_subcircuit():
     graph = CircuitGraph()
     graph.add_node("g", True)
     graph.add_directive(".SUBCKT SRC p")
-    graph.add_parameter("gain", 2)
+    graph.add_directive(ParameterDirective("gain", 2))
     graph.add_directive("Vsrc p 0 DC {gain}\n.ENDS SRC")
-    graph.add_parameter("gain", 3)
+    graph.add_directive(ParameterDirective("gain", 3))
     graph.add_branch("ref", "g", [VoltageSource("ref", "{gain}")])
     graph.add_device(Subcircuit("u", "SRC", 1), ["out"])
     nodes = graph.simulate(".OP").solved_graph().nodes
@@ -189,7 +189,7 @@ C2 x 0 1n
 .PRINT TRAN FORMAT=CSV FILE=x.csv V(x)
 .END
 """, [OutputSpec("x", "x.csv")])
-    frame = p.run().output("x").frame
+    frame = p.run().outputs["x"]
     assert frame.TIME.iloc[-1] == pytest.approx(1e-5)
     np.testing.assert_allclose(frame["V(X)"], initial)
 
@@ -198,7 +198,7 @@ C2 x 0 1n
 def test_same_scalar_has_zero_differential_voltage(value):
     graph = CircuitGraph()
     graph.add_node("g", True)
-    graph.add_parameter("ref", value)
+    graph.add_directive(ParameterDirective("ref", value))
     graph.add_branch("a", "g", [VoltageSource("v", value)])
     graph.add_branch("b", "g", [VoltageSource("ref", "{ref}")])
     r = graph.simulate(".OP", print_vars=lambda n: [f"V({n['a']},{n['b']})"], precision=17)
@@ -213,19 +213,16 @@ def test_included_step_reports_survive_cleanup(tmp_path):
     g.add_branch("a", "g", [VoltageSource("src", 1)])
     g.add_branch("a", "g", [Resistor("load", 1000)])
     g.add_directive(f'.INCLUDE "{include}"')
-    g.add_measurement("TRAN", "peak", lambda n: f"MAX V({n['a']})")
-    r = g.simulate(".TRAN 1u 2u")
+    r = g.simulate(".TRAN 1u 2u", directives=[lambda n: MeasureDirective("TRAN", "peak", f"MAX V({n['a']})")])
     assert r.run_dir is None
     assert (r.waveforms.TIME == 0).sum() == 3
-    assert [r.measurements(f"measurements[{i}]")["PEAK"].value for i in range(3)] == [1, 2, 3]
-    with pytest.raises(KeyError):
+    assert [r.measurements(step=i)["PEAK"].value for i in range(3)] == [1, 2, 3]
+    with pytest.raises(ValueError, match="steps"):
         r.measurements()
-    # Selecting a report explicitly remains a subset, even with native STEP.
-    p = g.compile_project([".TRAN 1u 2u", PrintDirective("TRAN", ["V(N_1)"])],
-                          [OutputSpec("last", "circuit.cir.mt2", "text")])
-    result = p.run()
-    assert set(result.outputs) == {"waveforms", "last"}
-    assert result.measurements("last")["PEAK"].value == 3
+    # One step can also be read alone as text.
+    project = g.compile_body().to_project([".TRAN 1u 2u", MeasureDirective("TRAN", "peak", "MAX V(N_1)")],
+                                          [OutputSpec("last", "circuit.cir.mt2", "text")])
+    assert "PEAK" in project.run().outputs["last"]
 
 
 def test_continuous_events_keep_repeated_names():
@@ -233,14 +230,13 @@ def test_continuous_events_keep_repeated_names():
     graph.add_node("g", True)
     graph.add_branch("a", "g", [VoltageSource("src", 0, transient="PULSE(0 1 1u 1n 1n 1u 2u)")])
     graph.add_branch("a", "g", [Resistor("r", 10)])
-    graph.add_directive(MeasureDirective("TRAN_CONT", "Count", "WHEN V(N_1)=0.5"))
-    graph.add_measurement("TRAN", "peak", lambda n: f"MAX V({n['a']})")
     assert graph.simulate(".OP").solved_graph().nodes["a"]["solved_voltage"] == pytest.approx(0)
-    result = graph.simulate(".TRAN 1u 6u", outputs=[
-        OutputSpec("events", "circuit.cir_count.mt0", "text"),
+    result = graph.simulate(".TRAN 1u 6u", directives=[
+        MeasureDirective("TRAN_CONT", "Count", "WHEN V(N_1)=0.5"),
+        lambda n: MeasureDirective("TRAN", "peak", f"MAX V({n['a']})"),
     ])
     assert result.measurements()["PEAK"].value == pytest.approx(1)
-    events = parse_measurement_records(result.output("events").text)
+    events = result.outputs["count"][0]
     assert [record.name for record in events] == ["COUNT"] * 5
     assert [record.value for record in events] == pytest.approx(
         [1.0005e-6, 2.0015e-6, 3.0005e-6, 4.0015e-6, 5.0005e-6]
@@ -253,15 +249,15 @@ def test_graph_stepped_crossings_survive_cleanup():
     graph.add_branch("a", "g", [VoltageSource("s", 0, transient="PULSE(0 1 0 1u 1u 1u 5u)")])
     graph.add_branch("a", "g", [Resistor("r", 10)])
     graph.add_directive(".STEP R_r LIST 10 20")
-    graph.add_measurement("TR", "peak", lambda n: f"MAX V({n['a']})")
-    graph.add_measurement("TRAN_CONT", "Edge", lambda n: f"WHEN V({n['a']})=0.25")
-    graph.add_measurement("TRAN_CONT", "Half", lambda n: f"WHEN V({n['a']})=0.5")
-    result = graph.simulate(".TRAN 0.1u 4u")
-    assert result.run_dir is None
+    result = graph.simulate(".TRAN 0.1u 4u", directives=[
+        lambda n: MeasureDirective("TR", "peak", f"MAX V({n['a']})"),
+        lambda n: MeasureDirective("TRAN_CONT", "Edge", f"WHEN V({n['a']})=0.25"),
+        lambda n: MeasureDirective("TRAN_CONT", "Half", f"WHEN V({n['a']})=0.5"),
+    ])
     for step in (0, 1):
-        assert result.measurements(f"measurements[{step}]")["PEAK"].value == pytest.approx(1)
+        assert result.measurements(step=step)["PEAK"].value == pytest.approx(1)
         for name, level in [("edge", 0.25), ("half", 0.5)]:
-            records = parse_measurement_records(result.output(f"measurements.{name}[{step}]").text)
+            records = result.outputs[name][step]
             assert [r.name for r in records] == [name.upper()] * 2
             assert [r.value for r in records] == pytest.approx([level * 1e-6, (3 - level) * 1e-6])
 
@@ -272,8 +268,8 @@ def test_print_precision_keeps_fast_edge_times():
     graph.add_branch("a", "g", [VoltageSource("s", 0, transient="PULSE(0 1 1 1n 1n 1 3)")])
     graph.add_branch("a", "g", [Resistor("r", 1000)])
     graph.add_directive(".OPTIONS MEASURE MEASDGT=16")
-    graph.add_measurement("TRAN", "edge", lambda n: f"WHEN V({n['a']})=0.5 RISE=1")
-    r = graph.simulate(".TRAN 1m 1.001", precision=17)
+    r = graph.simulate(".TRAN 1m 1.001", precision=17, directives=[
+        lambda n: MeasureDirective("TRAN", "edge", f"WHEN V({n['a']})=0.5 RISE=1")])
     window = r.waveforms.TIME.between(1, 1+1e-9)
     assert r.waveforms.TIME[window].nunique() > 1
     assert r.measurements()["EDGE"].value == pytest.approx(1.0000000005, rel=0, abs=1e-12)

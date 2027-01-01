@@ -9,9 +9,9 @@ def test_top_level_interface():
     MeasureDirective OptionsDirective ParameterDirective PrintDirective
     XyceProcessResult XyceRunError run_xyce find_xyce_executable
     CircuitGraph CircuitTopologyError
-    MeasurementResult parse_measurements parse_measurement_records
+    MeasurementResult parse_measurement_records
     XyceProject XyceProjectResult
-    OutputArtifact OutputSpec read_csv_output
+    OutputSpec read_csv_output
     SweepRunResult
     BJT MOSFET BehavioralSource Capacitor CircuitElement CurrentSource Diode Inductor NTerminalDevice RawNTerminalDevice RawTwoTerminalElement Resistor SolveResult Subcircuit VoltageSource""".split())
     assert set(xyce_py.__all__) == expected

@@ -3,48 +3,52 @@ from __future__ import annotations
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from numbers import Real
+from pathlib import Path
 import re
-from typing import Union
+from typing import Literal, Union
 
 from ._spice import FrozenMapping, format_spice_value, owned_items
 from ._spice import validate_spice_identifier as _validate_spice_identifier
 from ._spice import validate_non_empty_string as _validate_non_empty_string
-from .outputs import OutputSpec, validate_relative_output_path
 
-MEASUREMENT_SUFFIXES = {"TRAN": "mt", "AC": "ma", "DC": "ms", "NOISE": "ma"}
 DirectiveValue = Union[str, int, float, Real]
+OutputKind = Literal["csv", "text", "measurements"]
+
+# Xyce writes the measurements of step i to circuit.cir.<suffix>i. FFT measurements join the transient report.
+_REPORT_SUFFIXES = {"TRAN": "mt", "TR": "mt", "FFT": "mt", "AC": "ma", "NOISE": "ma", "DC": "ms"}
 
 
-def _normalize_analysis_type(analysis_type: object) -> str:
-    analysis_type = _validate_non_empty_string(analysis_type, "analysis_type").strip().upper()
-    if analysis_type.startswith("."):
-        raise ValueError("analysis_type must not include the leading '.'.")
-    return _validate_spice_identifier(analysis_type, "analysis_type")
+def _normalize_analysis(analysis: object) -> str:
+    text = _validate_non_empty_string(analysis, "analysis").strip().upper()
+    if text.startswith("."):
+        raise ValueError("analysis must not include the leading '.'.")
+    return _validate_spice_identifier(text, "analysis")
 
 
-def measurement_family(mode: str) -> str:
-    # FFT measurements are evaluated and written with the transient analysis.
-    if mode in {"TR", "FFT"}:
-        return "TRAN"
-    if mode == "OP":
-        return "DC"
-    family = mode.removesuffix("_CONT")
-    return family if family in MEASUREMENT_SUFFIXES else mode
+@dataclass(frozen=True)
+class OutputSpec:
+    """Declare a file that a run writes, relative to its directory.
 
+    The kind decides what ``XyceProjectResult.outputs[name]`` holds: ``csv`` a numeric
+    waveform table, ``text`` the text of the file, ``measurements`` the records of every
+    step by step number. For measurements, ``path`` omits the step number, for example
+    ``circuit.cir.mt`` for transient reports. A missing optional file leaves no entry.
+    """
 
-def graph_measurement_mode(analysis_type: str) -> str:
-    mode = _normalize_analysis_type(analysis_type)
-    if measurement_family(mode) not in MEASUREMENT_SUFFIXES:
-        raise ValueError(f"Unknown graph measurement analysis_type: {analysis_type!r}.")
-    return "DC" if mode == "OP" else mode
+    name: str
+    path: str
+    kind: OutputKind = "csv"
+    required: bool = True
 
-
-def measurement_declaration(key: str, text: str) -> tuple[str, str] | None:
-    if key in {".MEAS", ".MEASURE"}:
-        fields = text.split(maxsplit=2)
-        if len(fields) >= 2:
-            return fields[0].upper(), fields[1].upper()
-    return None
+    def __post_init__(self) -> None:
+        _validate_non_empty_string(self.name, "name")
+        path = Path(_validate_non_empty_string(self.path, "path"))
+        if path.anchor or ".." in path.parts or not path.name:
+            raise ValueError("path must be a relative path to a file inside the run directory.")
+        if self.kind not in ("csv", "text", "measurements"):
+            raise ValueError("kind must be 'csv', 'text' or 'measurements'.")
+        if not isinstance(self.required, bool):
+            raise TypeError("required must be a boolean.")
 
 
 @dataclass(frozen=True)
@@ -99,143 +103,82 @@ class OptionsDirective:
         return f".OPTIONS {self.package} {options}"
 
 
-@dataclass(frozen=True, init=False)
+@dataclass(frozen=True)
 class PrintDirective:
-    """Print CSV variables and declare the same file for project collection.
+    """Print variables to the numeric CSV file ``<name>.csv`` and declare it as the output ``name``.
 
-    Precision is left to Xyce unless explicitly supplied.
+    Precision is left to Xyce unless supplied.
     """
 
-    analysis_type: str
-    variables: tuple[str, ...]
-    file: str
-    precision: int | None
-    name: str
+    analysis: str
+    variables: Iterable[str]
+    name: str = "waveforms"
+    precision: int | None = None
 
-    def __init__(
-        self,
-        analysis_type: str,
-        variables: Iterable[str],
-        *,
-        file: str = "output.csv",
-        precision: int | None = None,
-        name: str = "waveforms",
-    ) -> None:
-        variables = owned_items(variables, "variables")
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "analysis", _normalize_analysis(self.analysis))
+        variables = owned_items(self.variables, "variables")
         if not variables:
             raise ValueError("variables must be a non-empty iterable of strings.")
-        object.__setattr__(self, "analysis_type", _normalize_analysis_type(analysis_type))
-        normalized_variables = tuple(
-            _validate_non_empty_string(item, "variables item") for item in variables
-        )
-        variable_text = " ".join(normalized_variables)
-        if (variable_text.splitlines() != [variable_text] or ";" in _visible_text(variable_text)
-                or any(_assignment_names(variable_text))):
+        text = " ".join(_validate_non_empty_string(item, "variables item") for item in variables)
+        if text.splitlines() != [text] or ";" in _visible_text(text) or any(_assignment_names(text)):
             raise ValueError("variables must not change managed PRINT controls or introduce comments.")
-        object.__setattr__(self, "variables", normalized_variables)
-        file = validate_relative_output_path(file, "file")
-        if re.search(r"[\s;'\"{},=()]", file):
-            raise ValueError("file must be a single lossless Xyce token.")
-        object.__setattr__(self, "file", file)
-        if precision is not None:
-            if isinstance(precision, bool) or not isinstance(precision, int):
+        object.__setattr__(self, "variables", variables)
+        if re.search(r"[\s;'\"{},=()]", _validate_non_empty_string(self.name, "name")):
+            raise ValueError("name must be a single Xyce filename token.")
+        self.output_spec()
+        if self.precision is not None:
+            if isinstance(self.precision, bool) or not isinstance(self.precision, int):
                 raise TypeError("precision must be an integer.")
-            if precision <= 0:
+            if self.precision <= 0:
                 raise ValueError("precision must be positive.")
-        object.__setattr__(self, "precision", precision)
-        object.__setattr__(self, "name", _validate_non_empty_string(name, "name"))
 
     def to_spice(self) -> str:
         precision = "" if self.precision is None else f" PRECISION={self.precision}"
-        return (
-            f".PRINT {self.analysis_type} FORMAT=CSV "
-            f"FILE={self.file}{precision} {' '.join(self.variables)}"
-        )
+        return (f".PRINT {self.analysis} FORMAT=CSV FILE={self.output_spec().path}{precision} "
+                + " ".join(self.variables))
 
     def output_spec(self) -> OutputSpec:
-        """Return the required CSV output represented by this directive."""
-        return OutputSpec(self.name, self.file)
+        """Return the CSV output that this directive writes."""
+        return OutputSpec(self.name, f"{self.name}.csv")
 
 
 @dataclass(frozen=True)
 class MeasureDirective:
-    """A native measurement expression, without graph-name substitution."""
+    """A measurement and the report that Xyce writes for its analysis.
 
-    analysis_type: str
+    The analysis is TRAN, AC, DC, NOISE or FFT. All their measurements form the output
+    ``measurements``. A continuous mode such as TRAN_CONT records every event in a report
+    of its own, and the output has the lowercase name of the measurement.
+    """
+
+    analysis: str
     name: str
     expression: str
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "analysis_type", _normalize_analysis_type(self.analysis_type))
-        object.__setattr__(self, "name", _validate_spice_identifier(self.name, "name"))
-        object.__setattr__(self, "expression", _validate_non_empty_string(self.expression, "expression"))
+        analysis = _normalize_analysis(self.analysis)
+        if analysis.removesuffix("_CONT") not in _REPORT_SUFFIXES:
+            raise ValueError(f"analysis must be one of {', '.join(_REPORT_SUFFIXES)} or a _CONT mode. "
+                             "For other measurements use native text and an OutputSpec.")
+        object.__setattr__(self, "analysis", analysis)
+        _validate_spice_identifier(self.name, "name")
+        _validate_non_empty_string(self.expression, "expression")
 
     def to_spice(self) -> str:
-        return f".MEASURE {self.analysis_type} {self.name} {self.expression}"
+        return f".MEASURE {self.analysis} {self.name} {self.expression}"
+
+    def output_spec(self) -> OutputSpec:
+        """Return the report that holds this measurement."""
+        family = self.analysis.removesuffix("_CONT")
+        suffix = _REPORT_SUFFIXES[family]
+        if family == self.analysis:
+            return OutputSpec("measurements", f"circuit.cir.{suffix}", "measurements")
+        name = self.name.lower()
+        return OutputSpec(name, f"circuit.cir_{name}.{suffix}", "measurements")
 
 
 _ASSIGNMENT = re.compile(r"(?:^|[\s,])([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)")
-
-
-def _without_comment(line: str) -> str:
-    index = _visible_text(line).find(";")
-    return line if index < 0 else line[:index]
-
-
-def _statements(lines: Iterable[str]) -> Iterator[str]:
-    """Yield directive statements. Device lines break continuation scope."""
-    parts: list[str] = []
-    for line in lines:
-        if not line or line[0] in "*;":
-            continue
-        if line[0].isspace():
-            line = line.lstrip()
-            if not line.startswith("+"):
-                continue
-        if line[0] == "+":
-            if parts:
-                parts.append(_without_comment(line[1:]))
-            continue
-        if parts:
-            yield " ".join(parts)
-            parts.clear()
-        if line[0] == ".":
-            parts.append(_without_comment(line))
-    if parts:
-        yield " ".join(parts)
-
-
-def _top_level(lines: Iterable[str]) -> Iterator[tuple[str, str]]:
-    depth = 0
-    for statement in _statements(lines):
-        key, *tail = statement.split(maxsplit=1)
-        key = key.upper()
-        if key == ".SUBCKT":
-            depth += 1
-        elif key == ".ENDS":
-            depth = max(0, depth - 1)
-        elif not depth:
-            yield key, tail[0] if tail else ""
-            if key == ".END":
-                return
-
-
-def measurement_report(mode: str, name: str) -> tuple[str, str] | None:
-    """Return the output name and numbered file prefix for a known report."""
-    mode = mode.upper()
-    suffix = MEASUREMENT_SUFFIXES.get(measurement_family(mode))
-    if suffix is None:
-        return None
-    if mode.endswith("_CONT"):
-        return f"measurements.{name.lower()}", f"circuit.cir_{name.lower()}.{suffix}"
-    return "measurements", f"circuit.cir.{suffix}"
-
-
-def validate_directive_text(value: object) -> str:
-    text = _validate_non_empty_string(value, "directive").strip("\r\n")
-    if any(s.split(maxsplit=1)[0].upper() == ".END" for s in _statements(text.splitlines())):
-        raise ValueError("directives must not include '.END'; to_project appends it.")
-    return text
 
 
 def _assignment_names(text: str) -> Iterator[str]:
@@ -264,44 +207,3 @@ def _visible_text(text: str) -> str:
             chars[index] = "_"
         text = "".join(chars)
     return text
-
-
-def _declarations(
-    lines: Iterable[str], managed: set[tuple[str, str]], *, fragment: bool,
-    managed_measurements: set[tuple[str, str]] | None = None,
-) -> set[str]:
-    parameters: set[str] = set()
-    seen: set[tuple[str, str]] = set()
-    measurements: set[tuple[str, str]] = set()
-    for key, text in _top_level(lines):
-        if fragment and key == ".END":
-            raise ValueError("Graph fragments must not include .END.")
-        if managed_measurements and (declaration := measurement_declaration(key, text)):
-            declaration = measurement_family(declaration[0]), declaration[1]
-            if declaration in measurements and declaration in managed_measurements:
-                raise ValueError(f"Duplicate managed measurement: {declaration[0]}.{declaration[1]}.")
-            measurements.add(declaration)
-        if key == ".PARAM":
-            for name in _assignment_names(text):
-                if name in parameters:
-                    raise ValueError(f"Duplicate top-level parameter name: {name!r}.")
-                parameters.add(name)
-        elif managed and key in {".OPTION", ".OPTIONS"} and text:
-            package, *tail = text.split(maxsplit=1)
-            for name in _assignment_names(tail[0] if tail else ""):
-                pair = package.upper(), name
-                if pair in managed and pair in seen:
-                    raise ValueError(f"Duplicate managed option: {pair[0]}.{name}.")
-                seen.add(pair)
-    return parameters
-
-
-def validate_directive_blocks(
-    blocks: Iterable[str], *, managed_options: Iterable[OptionsDirective] = (),
-    managed_measurements: Iterable[tuple[str, str]] = (),
-) -> None:
-    managed = {(item.package, name) for item in managed_options for name in item.values}
-    _declarations(
-        (line for block in blocks for line in block.splitlines()), managed, fragment=True,
-        managed_measurements=set(managed_measurements),
-    )

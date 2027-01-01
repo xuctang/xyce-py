@@ -10,7 +10,7 @@ from xyce_py.cli import main
 
 pytestmark = pytest.mark.unit
 
-DECK = "# title\nopen('wave.csv', 'w').write('V(1),I(V1)\\n1,2\\n')\nopen('notes', 'w').write('text')\n"
+DECK = "# title\nopen('wave.csv', 'w').write('V(1),I(V1)\\n1,2\\n')\nopen('notes', 'w').write('text')\nopen('circuit.cir.mt1', 'w').write('P = 1')\n"
 
 
 def test_run_prints_a_summary_of_the_declared_outputs(python_solver, tmp_path):
@@ -18,13 +18,14 @@ def test_run_prints_a_summary_of_the_declared_outputs(python_solver, tmp_path):
     completed = subprocess.run([
         sys.executable, "-m", "xyce_py", "run", str(tmp_path / "deck.cir"), "--xyce-path", python_solver,
         "--run-dir", str(tmp_path / "run"), "--csv-output", "wave", "wave.csv", "--text-output", "notes", "notes",
-        "--optional-csv-output", "a", "a.csv", "--optional-text-output", "b", "b.txt",
+        "--optional-csv-output", "a", "a.csv", "--measurements-output", "m", "circuit.cir.mt", "--optional-text-output", "b", "b.txt",
     ], check=True, capture_output=True, text=True)
     summary = json.loads(completed.stdout)
     assert summary["run_dir"] == str(tmp_path / "run")
     assert summary["outputs"]["wave"]["rows"] == 1
     assert summary["outputs"]["wave"]["columns"] == ["V(1)", "I(V1)"]
     assert summary["outputs"]["notes"]["characters"] == 4
+    assert summary["outputs"]["m"]["steps"] == [1]
     assert not summary["outputs"]["a"]["exists"] and not summary["outputs"]["b"]["exists"]
 
 

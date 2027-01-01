@@ -6,33 +6,37 @@ from pathlib import Path
 import sys
 from typing import Sequence
 
+from .directives import OutputKind, OutputSpec
 from .engine import XyceRunError
-from .outputs import OutputArtifact, OutputKind, OutputSpec
 from .project import XyceProject, XyceProjectResult
 
 _OUTPUT_OPTIONS: dict[str, tuple[OutputKind, bool]] = {
     "csv_output": ("csv", True), "text_output": ("text", True),
+    "measurements_output": ("measurements", True),
     "optional_csv_output": ("csv", False), "optional_text_output": ("text", False),
+    "optional_measurements_output": ("measurements", False),
 }
 
 
-def _summarize_output(artifact: OutputArtifact) -> dict[str, object]:
+def _summarize_output(spec: OutputSpec, result: XyceProjectResult) -> dict[str, object]:
     summary: dict[str, object] = {
-        "exists": artifact.exists, "kind": artifact.spec.kind, "path": artifact.spec.path,
-        "required": artifact.spec.required,
+        "exists": spec.name in result.outputs, "kind": spec.kind, "path": spec.path, "required": spec.required,
     }
-    if artifact.frame is not None:
-        summary["columns"] = list(artifact.frame.columns)
-        summary["rows"] = len(artifact.frame)
-    if artifact.text is not None:
-        summary["characters"] = len(artifact.text)
+    if spec.name in result.outputs:
+        output = result.outputs[spec.name]
+        if spec.kind == "csv":
+            summary |= {"columns": list(output.columns), "rows": len(output)}
+        elif spec.kind == "text":
+            summary["characters"] = len(output)
+        else:
+            summary["steps"] = list(output)
     return summary
 
 
 def _summarize_result(result: XyceProjectResult) -> dict[str, object]:
     return {
         "elapsed_sec": result.elapsed_sec,
-        "outputs": {name: _summarize_output(artifact) for name, artifact in result.outputs.items()},
+        "outputs": {spec.name: _summarize_output(spec, result) for spec in result.project.outputs},
         "run_dir": None if result.run_dir is None else str(result.run_dir),
         "stderr": result.stderr,
         "stdout": result.stdout,
