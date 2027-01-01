@@ -1,6 +1,6 @@
 //! Reading the voltage labels that Xyce gives to its columns.
 
-use std::collections::{HashMap, hash_map::Entry};
+use std::collections::HashMap;
 
 use thiserror::Error;
 
@@ -69,25 +69,59 @@ impl<'a> Voltage<'a> {
     }
 }
 
-/// Two different labels that the new node names make equal.
-#[derive(Debug, Error)]
-#[error("Ambiguous translated waveform label '{0}'; use the original waveforms columns")]
-pub struct AmbiguousLabel(pub String);
+/// Why labels or node names cannot be read without guessing.
+#[derive(Debug, PartialEq, Error)]
+pub enum LabelError {
+    #[error("The node name {0:?} repeats another one, apart from case")]
+    RepeatedNode(String),
+    #[error("Multiple voltage columns describe node {0:?}")]
+    RepeatedVoltage(String),
+    /// Two different labels that the new node names make equal.
+    #[error("Ambiguous translated waveform label '{0}'; use the original waveforms columns")]
+    Ambiguous(String),
+}
 
-/// Replace the node names in the voltage labels of a table. `name` gives the new
-/// name of a node, if it has one. Other labels come back unchanged.
-pub fn translate_labels<'a, 'n>(
+/// The place of each node in a list, by its name as Xyce compares it: without
+/// the case of ASCII letters. Other letters keep their case.
+struct Nodes(HashMap<String, usize>);
+
+impl Nodes {
+    fn new<'a>(names: impl IntoIterator<Item = &'a str>) -> Result<Self, LabelError> {
+        let mut nodes = HashMap::new();
+        for (index, name) in names.into_iter().enumerate() {
+            if nodes.insert(name.to_ascii_uppercase(), index).is_some() {
+                return Err(LabelError::RepeatedNode(name.into()));
+            }
+        }
+        Ok(Self(nodes))
+    }
+
+    fn get(&self, name: &str) -> Option<usize> {
+        self.0.get(&name.to_ascii_uppercase()).copied()
+    }
+}
+
+/// Refuse names of which Xyce takes two for one node.
+pub fn check_node_names<'a>(names: impl IntoIterator<Item = &'a str>) -> Result<(), LabelError> {
+    Nodes::new(names).map(drop)
+}
+
+/// Replace the node names in the voltage labels of a table. `names` pairs the
+/// name of a node in Xyce with its new name. Other labels come back unchanged.
+pub fn translate_labels<'a>(
     labels: impl IntoIterator<Item = &'a str>,
-    name: impl Fn(&str) -> Option<&'n str>,
-) -> Result<Vec<String>, AmbiguousLabel> {
+    names: &[(&str, &str)],
+) -> Result<Vec<String>, LabelError> {
+    let nodes = Nodes::new(names.iter().map(|(node, _)| *node))?;
+    let name = |node: &str| nodes.get(node).map(|index| names[index].1);
     let mut originals = HashMap::new();
     labels
         .into_iter()
         .map(|label| {
-            let translated = translate(label, &name);
+            let translated = translate(label, name);
             match *originals.entry(translated.clone()).or_insert(label) == label {
                 true => Ok(translated),
-                false => Err(AmbiguousLabel(translated)),
+                false => Err(LabelError::Ambiguous(translated)),
             }
         })
         .collect()
@@ -120,29 +154,22 @@ pub enum NodeVoltage {
     Complex { real: usize, imaginary: usize },
 }
 
-#[derive(Debug, Error)]
-#[error("Multiple voltage columns describe node {0:?}")]
-pub struct RepeatedVoltage(pub String);
-
 /// For each of `nodes`, the columns of `labels` that hold its voltage.
 ///
-/// Node names are compared without case, as in Xyce. A node has `None` when no
-/// column holds its voltage, or only one part of it.
+/// A node has `None` when no column holds its voltage, or only one part of it.
 pub fn node_voltages<'a>(
     labels: impl IntoIterator<Item = &'a str>,
     nodes: &[&str],
-) -> Result<Vec<Option<NodeVoltage>>, RepeatedVoltage> {
-    #[derive(Default)]
+) -> Result<Vec<Option<NodeVoltage>>, LabelError> {
+    #[derive(Clone, Default)]
     struct Columns {
         whole: Option<usize>,
         real: Option<usize>,
         imaginary: Option<usize>,
     }
 
-    let mut found: HashMap<String, Columns> = nodes
-        .iter()
-        .map(|node| (node.to_uppercase(), Columns::default()))
-        .collect();
+    let mut found = vec![Columns::default(); nodes.len()];
+    let nodes = Nodes::new(nodes.iter().copied())?;
     for (column, label) in labels.into_iter().enumerate() {
         let Some(voltage) = Voltage::parse(label) else {
             continue;
@@ -150,27 +177,23 @@ pub fn node_voltages<'a>(
         let (Some(part), None) = (voltage.part(), voltage.reference) else {
             continue;
         };
-        let Entry::Occupied(mut columns) = found.entry(voltage.node.to_uppercase()) else {
+        let Some(node) = nodes.get(voltage.node) else {
             continue;
         };
-        let columns = columns.get_mut();
         let slot = match part {
-            None => &mut columns.whole,
-            Some(Part::Real) => &mut columns.real,
-            Some(Part::Imaginary) => &mut columns.imaginary,
+            None => &mut found[node].whole,
+            Some(Part::Real) => &mut found[node].real,
+            Some(Part::Imaginary) => &mut found[node].imaginary,
         };
         if slot.replace(column).is_some() {
-            return Err(RepeatedVoltage(voltage.node.into()));
+            return Err(LabelError::RepeatedVoltage(voltage.node.into()));
         }
     }
-    Ok(nodes
-        .iter()
-        .map(|node| {
-            let columns = &found[&node.to_uppercase()];
-            match (columns.real, columns.imaginary) {
-                (Some(real), Some(imaginary)) => Some(NodeVoltage::Complex { real, imaginary }),
-                _ => columns.whole.map(NodeVoltage::Real),
-            }
+    Ok(found
+        .into_iter()
+        .map(|columns| match (columns.real, columns.imaginary) {
+            (Some(real), Some(imaginary)) => Some(NodeVoltage::Complex { real, imaginary }),
+            _ => columns.whole.map(NodeVoltage::Real),
         })
         .collect())
 }
@@ -181,7 +204,7 @@ mod tests {
 
     #[test]
     fn only_known_nodes_in_voltage_labels_are_renamed() {
-        let name = |node: &str| match node.to_uppercase().as_str() {
+        let name = |node: &str| match node.to_ascii_uppercase().as_str() {
             "N_1" => Some("out"),
             "N_2" => Some("a b"),
             _ => None,
@@ -209,8 +232,8 @@ mod tests {
 
     #[test]
     fn only_different_labels_can_become_ambiguous() {
-        let name = |node: &str| matches!(node, "N_1" | "N_2").then_some("out");
-        let translate = |labels: [&'static str; 2]| translate_labels(labels, name);
+        let names = [("N_1", "out"), ("N_2", "out")];
+        let translate = |labels: [&'static str; 2]| translate_labels(labels, &names);
         assert_eq!(translate(["V(N_1)"; 2]).unwrap(), ["V(out)"; 2]);
         assert!(translate(["V(N_1)", "V(N_2)"]).is_err());
         assert!(translate(["V(out)", "V(N_2)"]).is_err());
@@ -256,5 +279,18 @@ mod tests {
             node_voltages(labels, &["B"]).unwrap(),
             [Some(NodeVoltage::Real(1))]
         );
+    }
+
+    #[test]
+    fn only_ascii_letters_are_compared_without_case() {
+        let labels = ["V(ß)", "V(SS)", "V(ä)", "V(Ä)"];
+        let nodes = ["ß", "ss", "Ä", "ä"];
+        assert_eq!(
+            node_voltages(labels, &nodes).unwrap(),
+            [0, 1, 3, 2].map(|column| Some(NodeVoltage::Real(column)))
+        );
+        check_node_names(nodes).unwrap();
+        let repeated = Err(LabelError::RepeatedNode("A".into()));
+        assert_eq!(check_node_names(["a", "b", "A"]), repeated);
     }
 }

@@ -2,7 +2,6 @@
 //! signals, and holds no rule of its own.
 
 use std::{
-    collections::HashMap,
     ffi::OsString,
     io,
     num::NonZeroUsize,
@@ -428,14 +427,23 @@ mod _native {
             .map_err(value_error)
     }
 
-    /// The labels with the nodes in `names` renamed. Its keys are upper case.
+    /// The labels with new names for the nodes: pairs of the name in Xyce and the new one.
     #[pyfunction]
     fn translate_labels(
         labels: Vec<String>,
-        names: HashMap<String, String>,
+        names: Vec<(String, String)>,
     ) -> PyResult<Vec<String>> {
-        let name = |node: &str| names.get(&node.to_uppercase()).map(String::as_str);
-        xyce::translate_labels(labels.iter().map(String::as_str), name).map_err(value_error)
+        let names: Vec<_> = names
+            .iter()
+            .map(|(node, name)| (node.as_str(), name.as_str()))
+            .collect();
+        xyce::translate_labels(labels.iter().map(String::as_str), &names).map_err(value_error)
+    }
+
+    /// Raise `ValueError` when Xyce takes two of the names for one node.
+    #[pyfunction]
+    fn check_node_names(names: Vec<String>) -> PyResult<()> {
+        xyce::check_node_names(names.iter().map(String::as_str)).map_err(value_error)
     }
 
     /// The columns with the voltage of each node: `None`, `(column, None)` or

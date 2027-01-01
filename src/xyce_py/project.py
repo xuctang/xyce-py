@@ -14,7 +14,7 @@ import pandas as pd
 
 from . import _native
 from ._native import XyceRunError
-from ._spice import owned_items, validate_non_empty_string
+from ._spice import FrozenMapping, owned_items, validate_non_empty_string
 from .directives import DirectiveValue, OutputSpec, ParameterDirective
 
 
@@ -139,7 +139,7 @@ class XyceProjectResult:
         Two nodes whose keys have the same text, such as 1 and "1", raise an error.
         """
         frame = self.outputs[name].copy()
-        names = {native.upper(): str(node) for native, node in self.project.node_names.items()}
+        names = [(native, str(node)) for native, node in self.project.node_names.items()]
         labels = _native.translate_labels(_labels(frame.columns), names)
         frame.columns = [new if isinstance(old, str) else old
                          for old, new in zip(frame.columns, labels, strict=True)]
@@ -215,7 +215,8 @@ class XyceProject:
 
     Xyce parses the supplied text as written, including decks ending at EOF.
     ``node_names`` maps SPICE names to the node keys used in results. A compiled circuit
-    supplies it.
+    supplies it. The project keeps a copy. As in Xyce, names that differ only in the case of
+    ASCII letters are one node.
     """
 
     netlist: str
@@ -230,6 +231,11 @@ class XyceProject:
         if len({spec.name for spec in outputs}) != len(outputs):
             raise ValueError(f"Duplicate output name in {[spec.name for spec in outputs]}.")
         object.__setattr__(self, "outputs", outputs)
+        names = FrozenMapping(self.node_names)
+        _native.check_node_names(list(names))
+        if len(set(names.values())) != len(names):
+            raise ValueError("node_names must give each node a key of its own.")
+        object.__setattr__(self, "node_names", names)
 
     def run(
         self,

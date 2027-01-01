@@ -78,8 +78,11 @@ def run_project(
 ) -> Result: ...
 def read_csv_output(csv_path: _Path) -> Table: ...
 def parse_measurement_records(measurement_text: str) -> list[Measurement]: ...
-def translate_labels(labels: Sequence[str], names: dict[str, str]) -> list[str]:
-    """Rename the nodes in voltage labels. The keys of `names` are upper case.
+def check_node_names(names: Sequence[str]) -> None:
+    """Raise ValueError when Xyce takes two of the names for one node."""
+
+def translate_labels(labels: Sequence[str], names: Sequence[tuple[str, str]]) -> list[str]:
+    """Rename the nodes in voltage labels, given pairs of the name in Xyce and the new one.
 
     Raises ValueError when two different labels become equal.
     """

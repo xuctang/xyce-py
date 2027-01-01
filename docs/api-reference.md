@@ -274,7 +274,8 @@ A native netlist and the files to load after a successful run.
 
 Xyce parses the supplied text as written, including decks ending at EOF.
 ``node_names`` maps SPICE names to the node keys used in results. A compiled circuit
-supplies it.
+supplies it. The project keeps a copy. As in Xyce, names that differ only in the case of
+ASCII letters are one node.
 
 - `XyceProject.run(*, run_dir=None, xyce_path=None, timeout=None)`
   Run the netlist as circuit.cir in its own directory and load the declared outputs.

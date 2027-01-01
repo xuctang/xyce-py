@@ -91,6 +91,8 @@ def test_devices_own_ordered_terminals_and_preserve_repeated_terminals():
     with pytest.raises(ValueError, match="already exists"):
         graph.add_device(BJT("Q", "QMOD"), ["x", "y", "z"])
     assert "x" not in graph.G
+    for name in ("ß", "ss"):
+        graph.add_device(BJT(name, "QMOD"), ["x", "y", "z"])
 
 
 def test_mosfet_device_only_circuit_is_connected_through_device_links():

@@ -9,7 +9,7 @@ import re
 
 import networkx as nx
 
-from ._spice import owned_items, validate_non_empty_string
+from ._spice import FrozenMapping, owned_items, validate_non_empty_string
 from .directives import OutputSpec, PrintDirective
 from .elements import BehavioralSource, CircuitElement, NTerminalDevice
 from .project import XyceProject, XyceProjectResult
@@ -28,7 +28,7 @@ class CircuitTopologyError(RuntimeError):
 class _DeviceNode:
     """The node that stands for a device in the topology graph."""
 
-    key: int | str
+    key: int | bytes
 
 
 def _directive_text(item: object) -> str:
@@ -144,7 +144,8 @@ class CircuitGraph:
         if len(items) != device.expected_terminals:
             raise ValueError(f"nodes must contain exactly {device.expected_terminals} node identifiers.")
         instance = device._instance_name
-        device_node_id = _DeviceNode(instance.upper() if instance else len(self.G))
+        # bytes.upper changes ASCII letters only, as Xyce does.
+        device_node_id = _DeviceNode(instance.encode().upper() if instance else len(self.G))
         if device_node_id in self.G:
             raise ValueError(f"Device instance '{instance}' already exists in the graph.")
         for node in items:
@@ -171,10 +172,10 @@ class CircuitGraph:
         """Compile the present state of the circuit. Later edits do not change the body."""
         self._validate_ground()
         number = count(1)
-        names: dict[Hashable, str] = {
+        names: Mapping[Hashable, str] = FrozenMapping({
             node: "0" if data.get("is_ground") else f"N_{next(number)}"
             for node, data in self.G.nodes(data=True) if not data.get("is_device")
-        }
+        })
         directives, outputs = _render_directives(self._spice_directives, names)
         lines = ["* Generated Circuit", *directives]
         for a, b, key, data in self.G.edges(keys=True, data=True):

@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+from copy import deepcopy
+import pickle
+
 import pandas as pd
 import pytest
 
 from tests.result_helpers import waveform_result
-from xyce_py import read_csv_output
+from xyce_py import XyceProject, read_csv_output
 
 
 def test_translated_waveforms_leaves_unmapped_voltage_columns_unchanged():
@@ -106,3 +109,26 @@ def test_repeated_columns_keep_the_labels_of_xyce(tmp_path):
     assert list(result.translated_waveforms()) == ["V(a)", "V(a)", "V(N_1).1", "V(b)"]
     with pytest.raises(ValueError, match="Multiple voltage"):
         result.node_voltages()
+
+
+def test_only_ascii_letters_are_compared_without_case():
+    frame = pd.DataFrame({"V(ß)": [1.0], "V(SS)": [2.0], "V(ä)": [3.0], "V(Ä)": [4.0]})
+    result = waveform_result(frame, {"ß": "sharp", "ss": "double", "ä": "low", "Ä": "high"})
+    assert list(result.translated_waveforms()) == ["V(sharp)", "V(double)", "V(low)", "V(high)"]
+    assert result.node_voltages() == {"sharp": 1, "double": 2, "low": 3, "high": 4}
+
+
+@pytest.mark.parametrize("names", [{"n1": "a", "N1": "b"}, {"n1": "a", "n2": "a"}, {"n1": 1, "n2": True}])
+def test_a_node_has_one_name_and_one_key(names):
+    with pytest.raises(ValueError, match="node"):
+        XyceProject("* title", node_names=names)
+
+
+def test_a_result_keeps_the_node_names_of_its_project():
+    names = {"N_1": "a", "N_2": "b"}
+    result = waveform_result(pd.DataFrame({"V(N_1)": [1.0], "V(N_2)": [2.0]}), names)
+    names["N_1"], names["N_2"] = "b", "a"
+    assert result.node_voltages() == {"a": 1, "b": 2}
+    with pytest.raises(TypeError):
+        result.project.node_names["N_1"] = "b"
+    assert pickle.loads(pickle.dumps(result.project)) == result.project == deepcopy(result.project)
