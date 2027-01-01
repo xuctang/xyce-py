@@ -6,8 +6,8 @@ from pathlib import Path
 import sys
 from typing import Sequence
 
+from ._native import XyceRunError
 from .directives import OutputKind, OutputSpec
-from .engine import XyceRunError
 from .project import XyceProject, XyceProjectResult
 
 _OUTPUT_OPTIONS: dict[str, tuple[OutputKind, bool]] = {
@@ -72,7 +72,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(exc, f"Retained run directory: {exc.run_dir}", sep="\n", file=sys.stderr)
         return exc.returncode or 1
     except (OSError, ValueError) as exc:
-        print(exc, *getattr(exc, "__notes__", ()), sep="\n", file=sys.stderr)
+        print(exc, file=sys.stderr)
         return 1
     print(json.dumps(_summarize_result(result), sort_keys=True))
     return 0

@@ -10,21 +10,21 @@ from numpy.typing import NDArray
 
 _Path = str | PathLike[str]
 # command, working directory, return code, stdout, stderr, elapsed seconds
-_Execution = tuple[list[str], Path, int, str, str, float]
+Execution = tuple[list[str], Path, int, str, str, float]
 # name, path, kind ("csv", "measurements" or "text"), required.
 # A measurement path leaves out the step number.
-_OutputSpec = tuple[str, str, str, bool]
+OutputSpec = tuple[str, str, str, bool]
 # name, text, value
-_Measurement = tuple[str, str, float | None]
+Measurement = tuple[str, str, float | None]
 # The column labels as Xyce wrote them, and the values by row and column
-_Table = tuple[list[str], NDArray[np.float64]]
+Table = tuple[list[str], NDArray[np.float64]]
 # Written outputs by name. Measurements are keyed by step.
-_Outputs = dict[str, _Table | dict[int, list[_Measurement]] | str]
+Outputs = dict[str, Table | dict[int, list[Measurement]] | str]
+Result = tuple[Execution, Outputs]
 _Parameters = Sequence[tuple[str, str]]
+_Point = tuple[int, list[tuple[str, str]], Result | None, XyceRunError | None]
 
 class XyceRunError(RuntimeError):
-    """A timeout or unsuccessful project run with retained process evidence."""
-
     returncode: int | None
     stdout: str
     stderr: str
@@ -38,13 +38,14 @@ class Sweep:
     """Finished points in order: index, parameters, and a result or an error.
 
     `points` is read on the calling thread, each point when a worker is free.
-    Call `close` at the end, or `stop` after a KeyboardInterrupt.
+    Call `close` at the end, or `stop` after a KeyboardInterrupt. Only `stop` may
+    be called while another call waits, and ends that call too.
     """
 
     def __new__(
         cls,
         netlist: str,
-        outputs: Sequence[_OutputSpec],
+        outputs: Sequence[OutputSpec],
         points: Iterable[_Parameters],
         *,
         max_workers: int,
@@ -52,35 +53,31 @@ class Sweep:
         run_dir: _Path | None = None,
         timeout: float | None = None,
     ) -> Sweep: ...
-    def __iter__(self) -> Iterator[
-        tuple[int, list[tuple[str, str]], tuple[_Execution, _Outputs] | None, XyceRunError | None]
-    ]: ...
-    def __next__(self) -> tuple[
-        int, list[tuple[str, str]], tuple[_Execution, _Outputs] | None, XyceRunError | None
-    ]: ...
+    def __iter__(self) -> Iterator[_Point]: ...
+    def __next__(self) -> _Point: ...
     def close(self) -> None:
         """Wait for the running points and end the iteration."""
     def stop(self) -> None:
         """Stop the running points and end the iteration."""
 
-def find_xyce_executable() -> Path: ...
+def find_xyce_executable() -> str: ...
 def run_xyce(
     args: Sequence[str],
     *,
     xyce_path: _Path | None = None,
     cwd: _Path | None = None,
     timeout: float | None = None,
-) -> _Execution: ...
+) -> Execution: ...
 def run_project(
     netlist: str,
-    outputs: Sequence[_OutputSpec],
+    outputs: Sequence[OutputSpec],
     *,
     xyce_path: _Path | None = None,
     run_dir: _Path | None = None,
     timeout: float | None = None,
-) -> tuple[_Execution, _Outputs]: ...
-def read_csv_output(csv_path: _Path) -> _Table: ...
-def parse_measurement_records(measurement_text: str) -> list[_Measurement]: ...
+) -> Result: ...
+def read_csv_output(csv_path: _Path) -> Table: ...
+def parse_measurement_records(measurement_text: str) -> list[Measurement]: ...
 def translate_labels(labels: Sequence[str], names: dict[str, str]) -> list[str]:
     """Rename the nodes in voltage labels. The keys of `names` are upper case.
 

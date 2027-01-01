@@ -3,10 +3,10 @@ from __future__ import annotations
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from numbers import Real
-from pathlib import Path
 import re
 from typing import Literal, Union
 
+from ._native import check_output_path
 from ._spice import format_spice_value, owned_items
 from ._spice import validate_spice_identifier as _validate_spice_identifier
 from ._spice import validate_non_empty_string as _validate_non_empty_string
@@ -42,9 +42,7 @@ class OutputSpec:
 
     def __post_init__(self) -> None:
         _validate_non_empty_string(self.name, "name")
-        path = Path(_validate_non_empty_string(self.path, "path"))
-        if path.anchor or ".." in path.parts or not path.name:
-            raise ValueError("path must be a relative path to a file inside the run directory.")
+        check_output_path(_validate_non_empty_string(self.path, "path"))
         if self.kind not in ("csv", "text", "measurements"):
             raise ValueError("kind must be 'csv', 'text' or 'measurements'.")
         if not isinstance(self.required, bool):

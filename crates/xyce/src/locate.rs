@@ -17,12 +17,19 @@ pub fn find_xyce() -> io::Result<PathBuf> {
 
 /// Find a program by its name on `PATH`, never in the working directory.
 pub fn find_program(name: &str) -> io::Result<PathBuf> {
-    let found = which::which_global(name).map_err(|_| {
-        io::Error::new(
-            io::ErrorKind::NotFound,
-            format!("{name} was not found on PATH"),
-        )
-    })?;
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    // An empty entry would mean the working directory.
+    let folders = std::env::split_paths(&path).filter(|folder| !folder.as_os_str().is_empty());
+    let folders = std::env::join_paths(folders).map_err(io::Error::other)?;
+    let found = (!folders.is_empty())
+        .then(|| which::which_in_global(name, Some(folders)).ok()?.next())
+        .flatten()
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("{name} was not found on PATH"),
+            )
+        })?;
     std::path::absolute(found)
 }
 

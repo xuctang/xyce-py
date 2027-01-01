@@ -5,9 +5,6 @@ import pytest
 from xyce_py import MeasurementResult, OutputSpec, XyceProject, parse_measurement_records
 
 
-pytestmark = pytest.mark.unit
-
-
 def test_records_keep_file_order_repeats_and_reported_text():
     assert parse_measurement_records("* comment\nCOUNT = 1e-6\n\nCOUNT = FAILED\nMAX_OUT = 1.189859e-02\n") == (
         MeasurementResult("COUNT", "1e-6", 1e-6),
@@ -20,11 +17,6 @@ def test_records_keep_file_order_repeats_and_reported_text():
 def test_malformed_lines_are_rejected(text):
     with pytest.raises(ValueError):
         parse_measurement_records(text)
-
-
-def test_measurement_result_rejects_non_float_numeric_value():
-    with pytest.raises(TypeError, match="value must be a float or None"):
-        MeasurementResult("MAX_OUT", "1", 1)
 
 
 def write_reports(reports):

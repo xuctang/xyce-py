@@ -9,9 +9,6 @@ from hypothesis import given, strategies as st
 from xyce_py import Resistor
 
 
-pytestmark = pytest.mark.property
-
-
 VALID_NAME = st.text(
     alphabet=string.ascii_letters + string.digits + "_",
     min_size=1,

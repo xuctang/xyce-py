@@ -2,7 +2,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 import pytest
 from xyce_py import MeasureDirective, OptionsDirective, OutputSpec, ParameterDirective, PrintDirective
-pytestmark = pytest.mark.unit
 
 
 @pytest.mark.parametrize("name", ["out ", "out;memo", "out file", 'out"', "out{a}", "out,other"])

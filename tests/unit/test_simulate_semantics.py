@@ -8,12 +8,9 @@ from xyce_py import (
     BehavioralSource, CircuitGraph, MeasureDirective, OutputSpec, Resistor, VoltageSource, XyceRunError,
 )
 
-pytestmark = pytest.mark.unit
-
 
 @pytest.fixture
-def graph(xyce_stub, monkeypatch):
-    monkeypatch.setattr("xyce_py.project._resolve_xyce_executable", lambda path: xyce_stub)
+def graph(xyce_stub):
     graph = CircuitGraph()
     graph.add_node("gnd", is_ground=True)
     graph.add_branch("vin", "gnd", [VoltageSource("src", 10)])
@@ -89,19 +86,19 @@ def test_failure_keeps_evidence(graph):
 
 
 @pytest.mark.parametrize("command", ["OP", ".HB 1e9", "", " "])
-def test_invalid_analysis_does_not_launch(graph, command, monkeypatch):
-    monkeypatch.setattr("xyce_py.project.run_xyce", lambda *a, **k: pytest.fail("launched"))
+def test_invalid_analysis_does_not_launch(graph, command, tmp_path):
     with pytest.raises((TypeError, ValueError)):
-        graph.simulate(command)
+        graph.simulate(command, run_dir=tmp_path / "run")
+    assert not (tmp_path / "run").exists()
 
 
 @pytest.mark.parametrize("variables", [
     [], (), "V(N_1)", [3], [""], lambda n: ["FILTER = 10", f"V({n['out']})"],
 ])
-def test_invalid_print_variables_fail_before_launch(graph, variables, monkeypatch):
-    monkeypatch.setattr("xyce_py.project.run_xyce", lambda *a, **k: pytest.fail("launched"))
+def test_invalid_print_variables_fail_before_launch(graph, variables, tmp_path):
     with pytest.raises((TypeError, ValueError)):
-        graph.simulate(".OP", print_vars=variables)
+        graph.simulate(".OP", print_vars=variables, run_dir=tmp_path / "run")
+    assert not (tmp_path / "run").exists()
 
 
 @pytest.mark.parametrize("command,analysis", [

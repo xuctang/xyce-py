@@ -12,8 +12,6 @@ from xyce_py import (
     VoltageSource,
 )
 
-pytestmark = pytest.mark.unit
-
 
 @pytest.mark.parametrize(("element", "expected"), [
     (Resistor("r1", 1), "R_r1 NP NN 1"),

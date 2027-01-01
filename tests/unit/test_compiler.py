@@ -9,8 +9,6 @@ from xyce_py import (
     RawNTerminalDevice, RawTwoTerminalElement, Resistor, VoltageSource,
 )
 
-pytestmark = pytest.mark.unit
-
 
 def series(count=3):
     graph = CircuitGraph()

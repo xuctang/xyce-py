@@ -4,8 +4,6 @@ from pathlib import Path
 
 import pytest
 
-pytestmark = pytest.mark.unit
-
 
 @pytest.mark.parametrize("path", sorted(Path("examples").glob("*.ipynb")))
 def test_notebook_cells_are_valid_python(path):

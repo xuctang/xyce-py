@@ -1,11 +1,10 @@
 import string
 
-import pytest
 from hypothesis import given, strategies as st
 
 from xyce_py import Capacitor, CircuitGraph, Resistor, VoltageSource
 
-pytestmark = pytest.mark.property
+
 NODE_NAMES = st.text(alphabet=string.ascii_letters + string.digits + "_", min_size=1, max_size=12).filter(
     lambda value: value != "gnd"
 )

@@ -1,11 +1,8 @@
 import pandas as pd
-import pytest
 from hypothesis import given, strategies as st
 from pandas.testing import assert_frame_equal
 
 from tests.result_helpers import waveform_result
-
-pytestmark = pytest.mark.property
 
 
 @given(

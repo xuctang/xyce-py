@@ -8,7 +8,7 @@ import xyce_py
 
 
 def signature(obj):
-    if isinstance(obj, property) or obj is xyce_py.NetlistBody:
+    if isinstance(obj, property) or obj in (xyce_py.NetlistBody, xyce_py.XyceSweep):  # Made by the package only
         return ""
     try:
         sig = inspect.signature(obj)

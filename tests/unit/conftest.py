@@ -1,7 +1,9 @@
+import _thread
+import contextlib
 import os
-import subprocess
+import signal
+import socket
 import sys
-import threading
 
 import pytest
 
@@ -15,35 +17,48 @@ def _launcher(script):
     return str(script)
 
 
-@pytest.fixture
-def wait_for_solver_exit(monkeypatch):
-    """Retain pipe readers so tests can observe exit of all inheriting children."""
-    readers = []
-    original_init = subprocess.Popen.__init__
+class Processes:
+    """Solver processes that show their life through a connection to the test."""
 
-    def start(process, *args, **kwargs):
-        original_init(process, *args, **kwargs)
-        if process.stdout is not None:
-            readers.append(os.fdopen(os.dup(process.stdout.fileno()), "rb", buffering=0))
+    def __init__(self, server):
+        self._server = server
+        self._connections = []
+        self.hold = (f"import socket, time; connection = socket.create_connection({server.getsockname()!r}); "
+                     "time.sleep(60)")
 
-    monkeypatch.setattr(subprocess.Popen, "__init__", start)
+    def wait_for(self, count):
+        while len(self._connections) < count:
+            connection, _ = self._server.accept()
+            connection.settimeout(10)
+            self._connections.append(connection)
 
-    def wait():
-        for reader in readers:
-            # Read only after communicate has finished, so no logs are stolen.
-            drained = threading.Thread(target=reader.read, daemon=True)
-            drained.start()
-            drained.join(3)
-            assert not drained.is_alive(), "solver descendants still hold stdout open"
-
-    yield wait
-    for reader in readers:
-        reader.close()
+    def assert_ended(self):
+        for connection in self._connections:
+            # A killed process closes or resets its connection.
+            with connection, contextlib.suppress(ConnectionResetError):
+                assert connection.recv(1) == b""
 
 
 @pytest.fixture
-def xyce_stub(tmp_path):
-    path = tmp_path / "Xyce.py"
+def processes():
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        server.settimeout(10)
+        yield Processes(server)
+
+
+@pytest.fixture
+def press_ctrl_c():
+    """Interrupt the main thread, also where the test program started with Ctrl-C ignored."""
+    previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+    yield _thread.interrupt_main
+    signal.signal(signal.SIGINT, previous)
+
+
+@pytest.fixture
+def xyce_stub(tmp_path, monkeypatch):
+    """Put a stand-in for Xyce on PATH that answers the directives of a circuit."""
+    path = tmp_path / "bin" / "Xyce"
+    path.parent.mkdir()
     path.write_text(f"#!{sys.executable}\n" + r'''
 import csv
 from pathlib import Path
@@ -73,7 +88,8 @@ for analysis, name in re.findall(r"(?mi)^\.MEASURE\s+(TRAN|AC|DC)\s+(\S+)", text
         handle.write(name + " = 5.000000e-01\n")
 Path("notes.txt").write_text("attached diagnostics")
 ''', encoding="utf-8")
-    return _launcher(path)
+    _launcher(path)
+    monkeypatch.setenv("PATH", str(path.parent), prepend=os.pathsep)
 
 
 @pytest.fixture

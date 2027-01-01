@@ -128,7 +128,9 @@ of its own, and the output has the lowercase name of the measurement.
 
 `MeasurementResult(name, value_text, value)`
 
-A named measurement with original text and optional numeric value.
+A named measurement with its reported text and numeric value.
+
+The value is None for FAILED and for a Fourier measurement, whose text is its table.
 
 
 ### `NTerminalDevice`
@@ -284,9 +286,7 @@ supplies it.
   Point ``i`` uses the directory ``run_dir/i``, where ``run_dir`` must be new or empty.
 
   A solver failure becomes the outcome of its point. Input, configuration and solver
-  discovery errors propagate. Closing the iterator cancels queued work and waits for
-  running points. A KeyboardInterrupt inside the generator stops its active solvers.
-  To pass on an interrupt from the consumer, call runs.throw(exc).
+  discovery errors propagate. See `XyceSweep` for ending a sweep early.
 
 ### `XyceProjectResult`
 
@@ -322,16 +322,36 @@ the swept project without the values of the point.
 
 ### `XyceRunError`
 
-`XyceRunError(message, *, returncode=None, stdout='', stderr='', run_dir=None, elapsed_sec=None, command=(), cause=None)`
+`XyceRunError`
 
-A timeout or unsuccessful project run with retained process evidence.
+A run that timed out, failed, or did not write its declared outputs.
 
+``returncode`` is None after a timeout. ``command``, ``stdout``, ``stderr``,
+``elapsed_sec`` and ``run_dir``, which keeps the files, describe the run.
+``cause`` is the underlying timeout or output error, if there is one.
+
+
+### `XyceSweep`
+
+`XyceSweep`
+
+The outcomes of a sweep in input order, as `XyceProject.sweep` returns them.
+
+``close`` waits for the running points, so that their files are complete. ``stop``
+ends them at once, and may be called from another thread. Ctrl-C while the sweep
+waits for a point stops it. Use the sweep in a ``with`` statement to stop it also
+when your own code raises. Leaving the statement normally closes it.
+
+- `XyceSweep.close()`
+  Wait for the running points and end the iteration.
+- `XyceSweep.stop()`
+  Stop the running points at once and end the iteration.
 
 ### `find_xyce_executable`
 
 `find_xyce_executable()`
 
-Find Xyce on PATH, then known installations in descending version order.
+Find Xyce on PATH, then the newest known installation.
 
 ### `parse_measurement_records`
 
@@ -343,12 +363,11 @@ Return every measurement in file order, including repeated events and FAILED.
 
 `read_csv_output(csv_path)`
 
-Read numeric Xyce waveforms, preserving repeated, differential and AC columns.
+Read a numeric Xyce table as float64 columns under the labels of Xyce.
 
-Validation covers record structure and numeric types. Range and rounding
-follow pandas conversion, including possible overflow and underflow.
-Explicit NaN and infinity markers retain their numeric meanings. For
-arbitrary text columns use a text output and a suitable table reader.
+Repeated, differential and AC labels are kept. NaN and infinity markers keep their
+meaning. Text, rows of another width and a cut last row raise an error. For tables
+with text columns use a text output and a suitable reader.
 
 ### `run_xyce`
 
@@ -356,9 +375,10 @@ arbitrary text columns use a text output and a suitable table reader.
 
 Execute Xyce without interpreting or changing its files.
 
-``args`` excludes the executable. A bare string in ``xyce_path`` searches
-PATH. Relative paths, including path objects, start in the caller's
-working directory. Normal exits return evidence. Timeouts raise
+``args`` excludes the executable. A bare name in ``xyce_path`` is searched on
+PATH. Relative paths, including path objects, start in the caller's working
+directory. Every exit of the solver itself is a result. A timeout raises
 `XyceRunError`, and launch errors keep their native type.
-A timeout stops the solver's POSIX process group or Windows job.
-Launchers that start separate POSIX sessions must manage them directly.
+
+A timeout or Ctrl-C stops the solver with the processes that it started, but
+not a process that started its own POSIX session.

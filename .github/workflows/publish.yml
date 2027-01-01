@@ -19,29 +19,23 @@ jobs:
           python-version: "3.12"
       - uses: actions/download-artifact@v4
         with:
-          name: distributions
+          pattern: dist-*
           path: dist
-      - name: Verify the exact release pair
+          merge-multiple: true
+      - name: Require the version of the tag in the source archive and all five wheels
         run: |
-          python - <<'PY'
-          import os
-          from pathlib import Path
-          from zipfile import ZipFile
-          from email import message_from_bytes
-          wheel, = Path("dist").glob("*.whl")
-          source, = Path("dist").glob("*.tar.gz")
-          with ZipFile(wheel) as z:
-              metadata, = [p for p in z.namelist() if p.endswith(".dist-info/METADATA")]
-              version = message_from_bytes(z.read(metadata))["Version"]
-          if os.environ["GITHUB_REF_NAME"] != "v" + version or source.name != f"xyce_py-{version}.tar.gz":
-              raise SystemExit("Tag and distribution versions must match")
-          PY
+          version=${GITHUB_REF_NAME#v}
+          ls dist
+          test -f "dist/xyce_py-$version.tar.gz"
+          test "$(ls dist/xyce_py-"$version"-*.whl | wc -l)" -eq 5
+          test "$(ls dist | wc -l)" -eq 6
+      - run: python -m pip install twine pip-audit
+      - run: python -m twine check --strict dist/*
       - name: Audit wheel runtime dependencies
         run: |
           python -m venv "$RUNNER_TEMP/audit"
-          "$RUNNER_TEMP/audit/bin/pip" install dist/*.whl
+          "$RUNNER_TEMP/audit/bin/pip" install --find-links dist "xyce-py==${GITHUB_REF_NAME#v}"
           "$RUNNER_TEMP/audit/bin/pip" freeze --exclude xyce-py > runtime.txt
-          python -m pip install pip-audit
           python -m pip_audit --no-deps --disable-pip -r runtime.txt
 
   publish:
@@ -53,18 +47,26 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: distributions
+          pattern: dist-*
           path: dist
+          merge-multiple: true
       - uses: pypa/gh-action-pypi-publish@release/v1
 
   smoke:
     needs: publish
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - run: |
-          python -m pip install --no-cache-dir "xyce-py==${GITHUB_REF_NAME#v}"
+          python -m pip install --no-cache-dir --only-binary xyce-py "xyce-py==${GITHUB_REF_NAME#v}"
           python -c 'from xyce_py import CircuitGraph, run_xyce'
           xyce-py --help

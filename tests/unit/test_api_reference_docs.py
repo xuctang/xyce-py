@@ -2,12 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
 
 from docs.generate_reference import render
-
-
-pytestmark = pytest.mark.unit
 
 
 API_REFERENCE = Path("docs/api-reference.md")

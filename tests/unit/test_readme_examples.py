@@ -1,11 +1,7 @@
 from __future__ import annotations
 
-import pytest
 
 from tests.readme_helpers import extract_python_snippet
-
-
-pytestmark = pytest.mark.unit
 
 
 def test_compile_only_quick_start_readme_snippet_executes():

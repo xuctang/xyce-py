@@ -1,57 +1,98 @@
+"""Run native netlists and load what they write. The work is done in ``_native``."""
+
 from __future__ import annotations
 
-from collections.abc import Generator, Hashable, Iterable, Mapping
-from concurrent.futures import Future, ThreadPoolExecutor, wait
-from copy import deepcopy
+from collections.abc import Hashable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from operator import index
 from os import PathLike
 from pathlib import Path
-import shutil
-import tempfile
+from types import TracebackType
 from typing import Any
 
 import pandas as pd
 
+from . import _native
+from ._native import XyceRunError
 from ._spice import owned_items, validate_non_empty_string
-from ._subprocess import SweepProcesses, active_sweep
 from .directives import DirectiveValue, OutputSpec, ParameterDirective
-from .engine import XyceProcessResult, XyceRunError, _resolve_xyce_executable, run_xyce, validate_timeout
-from .measurements import MeasurementResult, parse_measurement_records
-from .outputs import read_csv_output
-from ._solutions import node_voltages, translated_labels
-
-_DECK = "circuit.cir"
 
 
-def _claim_directory(run_dir: str | PathLike[str]) -> Path:
-    """Create a run directory. Files of an earlier run never mix with new ones."""
-    directory = Path(run_dir).absolute()
-    directory.mkdir(parents=True, exist_ok=True)
-    if any(directory.iterdir()):
-        raise FileExistsError(f"Run directory is not empty: {directory}")
-    return directory
+@dataclass(frozen=True)
+class XyceProcessResult:
+    """Evidence from a completed process, including nonzero normal exits."""
+
+    command: tuple[str, ...]
+    cwd: Path
+    returncode: int
+    stdout: str
+    stderr: str
+    elapsed_sec: float
 
 
-def _load_outputs(directory: Path, specs: Iterable[OutputSpec]) -> dict[str, Any]:
-    outputs: dict[str, Any] = {}
-    for spec in specs:
-        path = directory / spec.path
-        if spec.kind == "measurements":
-            reports = {
-                int(number): file for file in path.parent.iterdir()
-                if file.name.startswith(path.name) and (number := file.name[len(path.name):]).isdecimal()
-            }
-            if reports:
-                outputs[spec.name] = {
-                    step: parse_measurement_records(reports[step].read_text(encoding="utf-8"))
-                    for step in sorted(reports)
-                }
-        elif path.exists():
-            outputs[spec.name] = (read_csv_output(path) if spec.kind == "csv"
-                                  else path.read_text(encoding="utf-8"))
-        if spec.required and spec.name not in outputs:
-            raise FileNotFoundError(f"Required Xyce output {spec.name!r} was not produced at {path}.")
-    return outputs
+def _process_result(execution: _native.Execution) -> XyceProcessResult:
+    return XyceProcessResult(tuple(execution[0]), *execution[1:])
+
+
+def run_xyce(
+    args: Sequence[str],
+    *,
+    xyce_path: str | PathLike[str] | None = None,
+    cwd: str | PathLike[str] | None = None,
+    timeout: float | None = None,
+) -> XyceProcessResult:
+    """Execute Xyce without interpreting or changing its files.
+
+    ``args`` excludes the executable. A bare name in ``xyce_path`` is searched on
+    PATH. Relative paths, including path objects, start in the caller's working
+    directory. Every exit of the solver itself is a result. A timeout raises
+    `XyceRunError`, and launch errors keep their native type.
+
+    A timeout or Ctrl-C stops the solver with the processes that it started, but
+    not a process that started its own POSIX session.
+    """
+    return _process_result(_native.run_xyce(args, xyce_path=xyce_path, cwd=cwd, timeout=timeout))
+
+
+@dataclass(frozen=True)
+class MeasurementResult:
+    """A named measurement with its reported text and numeric value.
+
+    The value is None for FAILED and for a Fourier measurement, whose text is its table.
+    """
+
+    name: str
+    value_text: str
+    value: float | None
+
+
+def _measurement_results(records: Iterable[_native.Measurement]) -> tuple[MeasurementResult, ...]:
+    return tuple(MeasurementResult(*record) for record in records)
+
+
+def parse_measurement_records(measurement_text: str) -> tuple[MeasurementResult, ...]:
+    """Return every measurement in file order, including repeated events and FAILED."""
+    return _measurement_results(_native.parse_measurement_records(measurement_text))
+
+
+def _frame(table: _native.Table) -> pd.DataFrame:
+    labels, values = table
+    return pd.DataFrame(values, columns=labels, copy=False)
+
+
+def read_csv_output(csv_path: str | PathLike[str]) -> pd.DataFrame:
+    """Read a numeric Xyce table as float64 columns under the labels of Xyce.
+
+    Repeated, differential and AC labels are kept. NaN and infinity markers keep their
+    meaning. Text, rows of another width and a cut last row raise an error. For tables
+    with text columns use a text output and a suitable reader.
+    """
+    return _frame(_native.read_csv_output(csv_path))
+
+
+def _labels(columns: Iterable[object]) -> list[str]:
+    """The text labels by position. A label of another type cannot name a voltage."""
+    return [column if isinstance(column, str) else "" for column in columns]
 
 
 @dataclass(frozen=True)
@@ -94,7 +135,10 @@ class XyceProjectResult:
         Two nodes whose keys have the same text, such as 1 and "1", raise an error.
         """
         frame = self.outputs[name].copy()
-        frame.columns = translated_labels(frame.columns, self.project.node_names)
+        names = {native.upper(): str(node) for native, node in self.project.node_names.items()}
+        labels = _native.translate_labels(_labels(frame.columns), names)
+        frame.columns = [new if isinstance(old, str) else old
+                         for old, new in zip(frame.columns, labels, strict=True)]
         return frame
 
     def node_voltages(self, row: int = 0, name: str = "waveforms") -> dict[Hashable, Any]:
@@ -102,7 +146,16 @@ class XyceProjectResult:
 
         AC and noise voltages are complex. ``networkx.set_node_attributes`` puts them on a graph.
         """
-        return node_voltages(self.outputs[name], self.project.node_names, row)
+        frame = self.outputs[name]
+        values = frame.iloc[index(row)].tolist()
+        names = {native: node for native, node in self.project.node_names.items() if native != "0"}
+        columns = _native.node_voltage_columns(_labels(frame.columns), list(names))
+        voltages: dict[Hashable, Any] = {}
+        for node, parts in zip(names.values(), columns, strict=True):
+            if parts is not None:
+                real, imaginary = parts
+                voltages[node] = values[real] if imaginary is None else complex(values[real], values[imaginary])
+        return voltages
 
     def measurements(self, name: str = "measurements", *, step: int | None = None) -> dict[str, MeasurementResult]:
         """Return the measurements of one report by name.
@@ -137,8 +190,7 @@ class SweepRunResult:
     def result(self) -> XyceProjectResult:
         """Return this point's project result, or raise its saved error."""
         if self.error is not None:
-            error = deepcopy(self.error)
-            raise error from error.cause
+            raise self.error.with_traceback(None) from self.error.cause
         assert self._result is not None
         return self._result
 
@@ -187,39 +239,25 @@ class XyceProject:
         private temporary directory, which is removed after loading. A failed run keeps
         its files in either case. See ``XyceRunError.run_dir``.
         """
-        validate_timeout(timeout)
-        return self._execute(self.netlist, (), run_dir, _resolve_xyce_executable(xyce_path), timeout)
+        return self._result(
+            _native.run_project(self.netlist, self._specs(), xyce_path=xyce_path, run_dir=run_dir, timeout=timeout),
+            keep=run_dir is not None,
+        )
 
-    def _execute(
-        self, netlist: str, arguments: tuple[str, ...], run_dir: str | PathLike[str] | None,
-        executable: str, timeout: float | None,
-    ) -> XyceProjectResult:
-        directory = Path(tempfile.mkdtemp(prefix="xyce-")) if run_dir is None else _claim_directory(run_dir)
-        try:
-            (directory / _DECK).write_text(netlist, encoding="utf-8", newline="")
-            # Xyce does not create the directories of its output files.
-            for spec in self.outputs:
-                (directory / spec.path).parent.mkdir(parents=True, exist_ok=True)
-            execution = run_xyce((*arguments, _DECK), xyce_path=executable, cwd=directory, timeout=timeout)
-        except OSError as exc:
-            exc.add_note(f"Retained run directory: {directory}")
-            raise
-        cause = None
-        message = f"Xyce failed (code {execution.returncode}).\n{execution.stdout}\n{execution.stderr}"
-        if execution.returncode == 0:
-            try:
-                outputs = _load_outputs(directory, self.outputs)
-            except (OSError, ValueError) as exc:
-                cause = exc
-                message = f"Unable to load Xyce project outputs: {exc}"
-        if execution.returncode or cause:
-            raise XyceRunError(
-                message, returncode=execution.returncode, stdout=execution.stdout, stderr=execution.stderr,
-                run_dir=directory, elapsed_sec=execution.elapsed_sec, command=execution.command, cause=cause,
-            ) from cause
-        if run_dir is None:
-            shutil.rmtree(directory)
-        return XyceProjectResult(self, execution, outputs, None if run_dir is None else directory)
+    def _specs(self) -> list[_native.OutputSpec]:
+        return [(spec.name, spec.path, spec.kind, spec.required) for spec in self.outputs]
+
+    def _result(self, result: _native.Result, *, keep: bool) -> XyceProjectResult:
+        execution = _process_result(result[0])
+        outputs: dict[str, Any] = {}
+        for name, output in result[1].items():
+            if isinstance(output, str):
+                outputs[name] = output
+            elif isinstance(output, dict):
+                outputs[name] = {step: _measurement_results(records) for step, records in output.items()}
+            else:
+                outputs[name] = _frame(output)
+        return XyceProjectResult(self, execution, outputs, execution.cwd if keep else None)
 
     def sweep(
         self,
@@ -229,7 +267,7 @@ class XyceProject:
         xyce_path: str | PathLike[str] | None = None,
         timeout: float | None = None,
         max_workers: int = 1,
-    ) -> Generator[SweepRunResult, None, None]:
+    ) -> XyceSweep:
         """Run the project once per parameter mapping and yield the outcomes in input order.
 
         The values of a point replace top-level .PARAM and .GLOBAL_PARAM definitions of the
@@ -238,72 +276,62 @@ class XyceProject:
         Point ``i`` uses the directory ``run_dir/i``, where ``run_dir`` must be new or empty.
 
         A solver failure becomes the outcome of its point. Input, configuration and solver
-        discovery errors propagate. Closing the iterator cancels queued work and waits for
-        running points. A KeyboardInterrupt inside the generator stops its active solvers.
-        To pass on an interrupt from the consumer, call runs.throw(exc).
+        discovery errors propagate. See `XyceSweep` for ending a sweep early.
         """
-        if isinstance(max_workers, bool) or not isinstance(max_workers, int):
+        if isinstance(max_workers, bool):
             raise TypeError("max_workers must be an integer.")
-        if max_workers < 1:
-            raise ValueError("max_workers must be positive.")
-        validate_timeout(timeout)
-        title, newline, body = self.netlist.partition("\n")
-        if not newline:
-            raise ValueError("A sweep needs a separate netlist title line for parameter insertion.")
-        executable = _resolve_xyce_executable(xyce_path)
-        directory = None if run_dir is None else _claim_directory(run_dir)
-        return self._sweep_points(points, title, body, directory, executable, timeout, max_workers)
+        rendered = ([(item.name, str(item.value)) for item in _point_directives(point)] for point in points)
+        return XyceSweep(self, run_dir is not None, _native.Sweep(
+            self.netlist, self._specs(), rendered,
+            max_workers=max_workers, xyce_path=xyce_path, run_dir=run_dir, timeout=timeout,
+        ))
 
-    def _sweep_points(
-        self, points: Iterable[Mapping[str, DirectiveValue]], title: str, body: str,
-        directory: Path | None, executable: str, timeout: float | None, max_workers: int,
-    ) -> Generator[SweepRunResult, None, None]:
-        def execute(index: int, point: tuple[ParameterDirective, ...]) -> SweepRunResult:
-            netlist = "\n".join((title, *(item.to_spice() for item in point), body))
-            parameters = {item.name: str(item.value) for item in point}
-            try:
-                # The first definition is the one from the point.
-                result = self._execute(
-                    netlist, ("-redefined_params", "usefirst"),
-                    None if directory is None else directory / str(index), executable, timeout,
-                )
-            except XyceRunError as error:
-                # Exceptions retain their entire call stack, including caller-owned data.
-                return SweepRunResult(index, parameters, error=deepcopy(error))
-            return SweepRunResult(index, parameters, result)
 
-        numbered = enumerate(points)
-        if max_workers == 1:
-            for index, parameters in numbered:
-                yield execute(index, _point_directives(parameters))
-            return
+class XyceSweep(Iterator[SweepRunResult]):
+    """The outcomes of a sweep in input order, as `XyceProject.sweep` returns them.
 
-        pending: list[Future[SweepRunResult]] = []
-        processes = SweepProcesses()
-        executor = ThreadPoolExecutor(max_workers=max_workers, initializer=active_sweep.set,
-                                      initargs=(processes,))
+    ``close`` waits for the running points, so that their files are complete. ``stop``
+    ends them at once, and may be called from another thread. Ctrl-C while the sweep
+    waits for a point stops it. Use the sweep in a ``with`` statement to stop it also
+    when your own code raises. Leaving the statement normally closes it.
+    """
 
-        def submit_next() -> None:
-            for index, parameters in numbered:
-                pending.append(executor.submit(execute, index, _point_directives(parameters)))
-                return
+    def __init__(self, project: XyceProject, keep: bool, points: _native.Sweep) -> None:
+        self._project = project
+        self._keep = keep
+        self._points = points
 
+    def __next__(self) -> SweepRunResult:
         try:
-            for _ in range(max_workers):
-                submit_next()
-            while pending:
-                yield pending.pop(0).result()
-                submit_next()
+            number, parameters, result, error = next(self._points)
         except KeyboardInterrupt:
-            processes.interrupt()
+            self.stop()
             raise
-        finally:
-            try:
-                # Keep Ctrl-C interruptible while close() waits for active points.
-                if pending:
-                    wait([future for future in pending if not future.cancel()])
-            except KeyboardInterrupt:
-                processes.interrupt()
-                raise
-            finally:
-                executor.shutdown(wait=True, cancel_futures=True)
+        except BaseException:
+            self.close()
+            raise
+        return SweepRunResult(
+            number, dict(parameters), None if result is None else self._project._result(result, keep=self._keep), error,
+        )
+
+    def close(self) -> None:
+        """Wait for the running points and end the iteration."""
+        self._points.close()
+
+    def stop(self) -> None:
+        """Stop the running points at once and end the iteration."""
+        self._points.stop()
+
+    def __enter__(self) -> XyceSweep:
+        return self
+
+    def __exit__(
+        self, kind: type[BaseException] | None, error: BaseException | None, traceback: TracebackType | None,
+    ) -> None:
+        if error is None:
+            self.close()
+        else:
+            self.stop()
+
+    def __del__(self) -> None:
+        self.close()

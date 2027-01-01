@@ -8,8 +8,6 @@ import pytest
 
 from xyce_py import BJT, MOSFET, CircuitGraph, CircuitTopologyError, Resistor, VoltageSource
 
-pytestmark = pytest.mark.unit
-
 
 def test_nodes_can_be_enum_integer_string_and_existing_ground():
     class Node(Enum):

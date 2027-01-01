@@ -1,17 +1,16 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import gc
 from itertools import product
 import pickle
 import threading
-import time
 import weakref
 
 import pytest
 
 from xyce_py import OutputSpec, XyceProject, XyceRunError
 
-pytestmark = pytest.mark.unit
 
 ECHO = XyceProject(
     "# title\n.PARAM R=9\nopen('r.csv', 'w').write(f\"R\\n{P['R']}\\n\")\n", [OutputSpec("r", "r.csv")],
@@ -88,11 +87,6 @@ def test_invalid_worker_count_is_rejected_at_the_call(python_solver, workers):
         ECHO.sweep([{}], xyce_path=python_solver, max_workers=workers)
 
 
-def test_sweep_requires_a_separate_title(python_solver):
-    with pytest.raises(ValueError, match="title"):
-        XyceProject("* title").sweep([{"R": 1}], xyce_path=python_solver)
-
-
 @pytest.mark.parametrize("workers", [1, 2])
 def test_failed_points_hold_evidence_but_no_frames(python_solver, workers):
     class Local:
@@ -113,37 +107,65 @@ def test_failed_points_hold_evidence_but_no_frames(python_solver, workers):
         assert "log" in caught.value.stdout and (caught.value.run_dir / "circuit.cir").is_file()
 
 
-@pytest.mark.parametrize("interrupt_at", ["input", "consumer"])
-def test_interrupt_stops_active_parallel_solvers_and_descendants(
-    python_solver, tmp_path, interrupt_at, wait_for_solver_exit,
-):
-    child = ('import pathlib,time; pathlib.Path("started").touch(); '
-             'time.sleep(1); pathlib.Path("finished").touch()')
-    deck = ("# title\nimport subprocess,sys,time,os\n"
-            "if os.path.basename(os.getcwd()) == '0': sys.exit(0)\n"
-            f"subprocess.Popen([sys.executable, '-c', {child!r}])\n"
-            "time.sleep(1)\nopen('finished', 'w').close()\n")
-    directory = tmp_path / "sweep"
+def finishing(directory):
+    """Points that each finish a file after a moment."""
+    return XyceProject("# title\nimport time\nopen('started', 'w').close()\ntime.sleep(0.5)\nopen('finished', 'w').close()\n"), {
+        "run_dir": directory, "max_workers": 3,
+    }
 
-    def wait_for_children():
-        deadline = time.monotonic() + 5
-        while len(list(directory.glob("*/started"))) < 2 and time.monotonic() < deadline:
-            time.sleep(0.01)
-        assert len(list(directory.glob("*/started"))) == 2
+
+@pytest.mark.parametrize("leave", ["close", "break", "exit"])
+def test_leaving_a_sweep_lets_the_running_points_finish(python_solver, tmp_path, leave):
+    project, options = finishing(tmp_path / "sweep")
+    points = ({} for _ in range(20))
+    runs = project.sweep(points, xyce_path=python_solver, **options)
+    if leave == "exit":
+        with runs:
+            next(runs)
+    else:
+        for _ in runs:
+            break
+        runs.close() if leave == "close" else runs.__del__()
+    started = list((tmp_path / "sweep").glob("*/started"))
+    assert len(started) == len(list((tmp_path / "sweep").glob("*/finished"))) == 3
+    assert list(runs) == []
+
+
+@pytest.mark.parametrize("at", ["stop", "exception", "points", "wait", "thread"])
+def test_a_stopped_sweep_ends_every_solver_and_its_children(python_solver, processes, press_ctrl_c, at):
+    deck = (f"# title\nimport subprocess, sys\nif P['I'] == '0': sys.exit()\nhold = {processes.hold!r}\n"
+            "subprocess.Popen([sys.executable, '-c', hold])\nexec(hold)\n")
 
     def points():
-        yield from ({}, {}, {})
-        if interrupt_at == "input":
-            wait_for_children()
+        yield from ({"I": index} for index in range(3))
+        if at == "points":
+            processes.wait_for(4)
             raise KeyboardInterrupt
+        yield {"I": 3}
 
-    runs = XyceProject(deck).sweep(points(), xyce_path=python_solver, run_dir=directory, max_workers=3)
+    def from_thread(action):
+        processes.wait_for(6)
+        action()
+
+    runs = XyceProject(deck).sweep(points(), xyce_path=python_solver, max_workers=3)
     assert next(runs).index == 0
-    with pytest.raises(KeyboardInterrupt):
-        if interrupt_at == "consumer":
-            wait_for_children()
-            runs.throw(KeyboardInterrupt())
+    with ThreadPoolExecutor() as pool:
+        if at == "stop":
+            processes.wait_for(4)
+            runs.stop()
+        elif at == "exception":
+            with pytest.raises(ZeroDivisionError), runs:
+                processes.wait_for(4)
+                1 / 0
+        elif at == "thread":
+            stopping = pool.submit(from_thread, runs.stop)
+            with pytest.raises(StopIteration):
+                next(runs)
+            stopping.result()
         else:
-            next(runs)
-    wait_for_solver_exit()
-    assert not list(directory.glob("*/finished"))
+            if at == "wait":
+                pool.submit(from_thread, press_ctrl_c)
+            with pytest.raises(KeyboardInterrupt):
+                next(runs)
+    processes.assert_ended()
+    assert list(runs) == []

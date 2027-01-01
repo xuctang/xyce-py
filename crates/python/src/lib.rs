@@ -8,7 +8,10 @@ use std::{
     num::NonZeroUsize,
     panic,
     path::{Path, PathBuf},
-    sync::mpsc::{self, RecvTimeoutError},
+    sync::{
+        Mutex, MutexGuard,
+        mpsc::{self, RecvTimeoutError},
+    },
     thread,
     time::Duration,
 };
@@ -34,7 +37,11 @@ create_exception!(
     xyce_py,
     XyceRunError,
     PyRuntimeError,
-    "A timeout or unsuccessful project run with retained process evidence."
+    "A run that timed out, failed, or did not write its declared outputs.
+
+``returncode`` is None after a timeout. ``command``, ``stdout``, ``stderr``,
+``elapsed_sec`` and ``run_dir``, which keeps the files, describe the run.
+``cause`` is the underlying timeout or output error, if there is one."
 );
 
 // Values
@@ -269,9 +276,10 @@ mod _native {
     #[pymodule_export]
     use super::XyceRunError;
 
+    /// Find Xyce on PATH, then the newest known installation.
     #[pyfunction]
-    fn find_xyce_executable() -> PyResult<PathBuf> {
-        Ok(xyce::find_xyce()?)
+    fn find_xyce_executable() -> PyResult<OsString> {
+        Ok(xyce::find_xyce()?.into())
     }
 
     #[pyfunction]
@@ -310,11 +318,21 @@ mod _native {
     }
 
     /// Finished points in order. `points` is read on the calling thread.
-    #[pyclass]
+    #[pyclass(frozen)]
     struct Sweep {
-        sweep: Option<xyce::Sweep>,
+        /// Locked by the call that reads points, waits or closes.
+        sweep: Mutex<Option<xyce::Sweep>>,
         points: Py<PyIterator>,
         interrupt: Interrupt,
+    }
+
+    impl Sweep {
+        /// Never wait here. The holder may need this thread to go on.
+        fn lock(&self) -> PyResult<MutexGuard<'_, Option<xyce::Sweep>>> {
+            self.sweep
+                .try_lock()
+                .map_err(|_| PyRuntimeError::new_err("The sweep is in use by another call."))
+        }
     }
 
     #[pymethods]
@@ -339,7 +357,7 @@ mod _native {
             let sweep = xyce::Sweep::new(project, solver, run_dir.as_deref(), max_workers)
                 .map_err(|error| run_error(py, error))?;
             Ok(Self {
-                sweep: Some(sweep),
+                sweep: Mutex::new(Some(sweep)),
                 points,
                 interrupt,
             })
@@ -349,11 +367,12 @@ mod _native {
             slf
         }
 
-        fn __next__<'py>(&mut self, py: Python<'py>) -> PyResult<Option<NativePoint<'py>>> {
-            let Some(sweep) = &mut self.sweep else {
+        fn __next__<'py>(&self, py: Python<'py>) -> PyResult<Option<NativePoint<'py>>> {
+            let mut open = self.lock()?;
+            let Some(sweep) = open.as_mut() else {
                 return Ok(None);
             };
-            while sweep.has_room() {
+            while sweep.has_room() && !self.interrupt.is_triggered() {
                 let Some(point) = self.points.bind(py).clone().next() else {
                     break;
                 };
@@ -365,21 +384,27 @@ mod _native {
             let (result, error) = match point.result {
                 Ok(result) => (Some(native_result(py, result)?), None),
                 Err(RunError::Failed(failed)) => (None, Some(failure(py, *failed)?)),
+                Err(RunError::Interrupted) => {
+                    *open = None;
+                    return Ok(None);
+                }
                 Err(error) => return Err(run_error(py, error)),
             };
             Ok(Some((point.index, point.parameters, result, error)))
         }
 
         /// Wait for the running points and end the iteration.
-        fn close(&mut self, py: Python<'_>) -> PyResult<()> {
-            let sweep = self.sweep.take();
+        fn close(&self, py: Python<'_>) -> PyResult<()> {
+            let sweep = self.lock()?.take();
             interruptible(py, &self.interrupt, || drop(sweep))
         }
 
-        /// Stop the running points and end the iteration.
-        fn stop(&mut self, py: Python<'_>) -> PyResult<()> {
+        /// Stop the running points and end the iteration, also one that waits
+        /// in another thread.
+        fn stop(&self, py: Python<'_>) -> PyResult<()> {
             self.interrupt.trigger();
-            self.close(py)
+            let sweep = self.lock().ok().and_then(|mut open| open.take());
+            interruptible(py, &self.interrupt, || drop(sweep))
         }
     }
 

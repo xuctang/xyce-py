@@ -2,10 +2,11 @@
 
 from .circuit import CircuitGraph, CircuitTopologyError, NetlistBody
 from .directives import MeasureDirective, OptionsDirective, OutputSpec, ParameterDirective, PrintDirective
-from .engine import XyceProcessResult, XyceRunError, run_xyce, find_xyce_executable
-from .measurements import MeasurementResult, parse_measurement_records
-from .project import SweepRunResult, XyceProject, XyceProjectResult
-from .outputs import read_csv_output
+from ._native import XyceRunError, find_xyce_executable
+from .project import (
+    MeasurementResult, SweepRunResult, XyceProcessResult, XyceProject, XyceProjectResult, XyceSweep,
+    parse_measurement_records, read_csv_output, run_xyce,
+)
 from .elements import (
     BJT, MOSFET, BehavioralSource, Capacitor, CircuitElement, CurrentSource, Diode, Inductor, NTerminalDevice,
     RawNTerminalDevice, RawTwoTerminalElement, Resistor, Subcircuit, VoltageSource,
@@ -40,6 +41,7 @@ __all__ = [
     "XyceProject",
     "XyceProjectResult",
     "XyceRunError",
+    "XyceSweep",
     "find_xyce_executable",
     "parse_measurement_records",
     "read_csv_output",

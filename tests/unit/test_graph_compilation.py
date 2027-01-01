@@ -8,8 +8,6 @@ from xyce_py import CircuitGraph
 from xyce_py import BJT, BehavioralSource, Resistor
 from xyce_py import MeasureDirective, PrintDirective
 
-pytestmark = pytest.mark.unit
-
 
 def circuit():
     graph = CircuitGraph()

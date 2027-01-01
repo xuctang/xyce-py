@@ -1,40 +1,21 @@
 .DS_Store
-
-# Python caches and virtual environments
 __pycache__/
-*.py[cod]
 .pytest_cache/
 .hypothesis/
 .mypy_cache/
 .ruff_cache/
 .venv/
-
-# Coverage and notebook artifacts
-.coverage
-htmlcov/
 .ipynb_checkpoints/
 
-# Packaging artifacts
-build/
-dist/
+# Builds
 target/
-*.egg-info/
-pip-wheel-metadata/
+dist/
+/src/xyce_py/_native.*.so
+/src/xyce_py/_native.pyd
 
-# Local secrets and machine-specific config
+# Secrets
 .env
 .env.*
 *.pem
 *.key
-*.crt
-*.cer
 *.p12
-
-# Generated outputs and local scratch files
-_xyce_runs/
-data/input/
-data/output/
-data/analysis/
-data/figures/
-experiments/xyce_debug/
-op.csv

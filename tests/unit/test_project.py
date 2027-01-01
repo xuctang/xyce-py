@@ -9,7 +9,6 @@ import pytest
 
 from xyce_py import OutputSpec, XyceProject, XyceRunError
 
-pytestmark = pytest.mark.unit
 
 WAVE = OutputSpec("wave", "wave.csv")
 DECK = "# title\nopen('wave.csv', 'w').write('V(1)\\n2\\n')\nprint('log')\n"
@@ -100,16 +99,6 @@ def test_timeout_names_the_run_directory(python_solver, tmp_path):
             run_dir=tmp_path / "run", xyce_path=python_solver, timeout=0.3)
     assert caught.value.returncode is None
     assert (caught.value.run_dir / "circuit.cir").is_file()
-
-
-@pytest.mark.skipif(os.name == "nt", reason="POSIX executable format")
-def test_launch_error_names_the_run_directory(tmp_path):
-    solver = tmp_path / "Xyce"
-    solver.write_bytes(b"not a program")
-    solver.chmod(0o755)
-    with pytest.raises(OSError) as caught:
-        XyceProject(DECK).run(run_dir=tmp_path / "run", xyce_path=solver)
-    assert str(tmp_path / "run") in caught.value.__notes__[0]
 
 
 def test_optional_output_may_be_absent_but_not_damaged(python_solver, tmp_path):

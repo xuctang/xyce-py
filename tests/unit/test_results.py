@@ -6,8 +6,6 @@ import pytest
 from tests.result_helpers import waveform_result
 from xyce_py import read_csv_output
 
-pytestmark = pytest.mark.unit
-
 
 def test_translated_waveforms_leaves_unmapped_voltage_columns_unchanged():
     waveforms = pd.DataFrame({'V(N_1)': [1.0], 'V(N_999)': [2.0]})
