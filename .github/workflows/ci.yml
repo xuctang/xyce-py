@@ -132,6 +132,6 @@ jobs:
           echo "$prefix/bin" >> "$GITHUB_PATH"
       - run: which Xyce && Xyce -v
       - run: cargo test --locked -p xyce --test solver -- --ignored
-      - run: python -m pip install dist/*.whl pytest nbconvert ipykernel
+      - run: python -m pip install "$(echo dist/*.whl)[test]" nbconvert ipykernel
       - run: python -m pytest -q -m xyce
       - run: jupyter nbconvert --execute --to notebook --output-dir="$RUNNER_TEMP" examples/*.ipynb

@@ -1,7 +1,7 @@
 from importlib import metadata
 from pathlib import Path
 import subprocess
-import sys
+import sysconfig
 
 import pytest
 import xyce_py
@@ -17,5 +17,5 @@ def test_tests_use_the_installed_package():
 
 
 def test_command_is_installed():
-    command = Path(sys.executable).with_name("xyce-py.exe" if sys.platform == "win32" else "xyce-py")
+    command = Path(sysconfig.get_path("scripts"), "xyce-py" + (sysconfig.get_config_var("EXE") or ""))
     subprocess.run([str(command), "run", "--help"], check=True)
