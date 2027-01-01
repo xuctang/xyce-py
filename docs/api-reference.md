@@ -168,7 +168,7 @@ The options of one Xyce package. Options that you do not set, such as GMIN, keep
 
 ### `OutputSpec`
 
-`OutputSpec(name, path, kind='csv', required=True)`
+`OutputSpec(name, path, kind='csv', required=True, exclusive=False)`
 
 Declare a file that a run writes, relative to its directory.
 
@@ -176,6 +176,10 @@ The kind decides what ``XyceProjectResult.outputs[name]`` holds: ``csv`` a numer
 waveform table, ``text`` the text of the file, ``measurements`` the records of every
 step by step number. For measurements, ``path`` omits the step number, for example
 ``circuit.cir.mt`` for transient reports. A missing optional file leaves no entry.
+
+Several outputs may read one file. ``exclusive`` says that one statement writes the
+file alone, as a PrintDirective does. A run refuses two exclusive outputs when they
+are one file where it runs, and every output that is the netlist itself.
 
 
 ### `ParameterDirective`

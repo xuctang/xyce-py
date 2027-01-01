@@ -82,13 +82,12 @@ class NetlistBody:
         text = "\n".join((*self.lines, *lines))
         if _END.search(text):
             raise ValueError("The circuit and its directives must not include '.END'. It is appended here.")
-        specs = (*self.outputs, *declared)
-        # File names that differ only in case are one file on most macOS and Windows disks.
-        printed = [spec.path.casefold() for spec in specs if spec.kind == "csv"]
-        if len(set(printed)) != len(printed):
-            raise ValueError("Each PrintDirective needs a name of its own.")
-        # Measurements of one analysis share a report.
-        outputs = (*dict.fromkeys(specs), *owned_items(outputs, "outputs"))
+        specs: list[OutputSpec] = []
+        for spec in (*self.outputs, *declared):
+            # Measurements of one analysis share a report.
+            if spec.exclusive or spec not in specs:
+                specs.append(spec)
+        outputs = (*specs, *owned_items(outputs, "outputs"))
         node_names = {native: node for node, native in self.user_to_spice_node.items()}
         return XyceProject(text + "\n.END\n", outputs, node_names)
 

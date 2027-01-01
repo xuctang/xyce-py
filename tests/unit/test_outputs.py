@@ -4,7 +4,7 @@ import math
 
 import pytest
 
-from xyce_py import MeasurementResult, OutputSpec, XyceProject, read_csv_output
+from xyce_py import MeasurementResult, OutputSpec, XyceProject, XyceRunError, read_csv_output
 
 
 @pytest.mark.parametrize("arguments", [
@@ -56,7 +56,7 @@ def test_each_kind_is_loaded_under_its_name(python_solver):
     files = {"wave.csv": "TIME,V(1)\n0.0,5.0\n", "log.txt": "rise\n", "circuit.cir.mt0": "PEAK = 2\n"}
     deck = "# title\n" + "".join(f"open({name!r}, 'w').write({text!r})\n" for name, text in files.items())
     outputs = XyceProject(deck, [
-        OutputSpec("wave", "wave.csv"), OutputSpec("again", "wave.csv"), OutputSpec("log", "log.txt", "text"),
+        OutputSpec("wave", "wave.csv"), OutputSpec("again", "./wave.csv"), OutputSpec("log", "log.txt", "text"),
         OutputSpec("measurements", "circuit.cir.mt", "measurements"),
         *(OutputSpec("missing " + kind, "missing", kind, required=False) for kind in ("csv", "text", "measurements")),
     ]).run(xyce_path=python_solver).outputs
@@ -64,3 +64,12 @@ def test_each_kind_is_loaded_under_its_name(python_solver):
     assert outputs["wave"].iloc[0].tolist() == outputs["again"].iloc[0].tolist() == [0, 5]
     assert outputs["log"] == "rise\n"
     assert outputs["measurements"] == {0: (MeasurementResult("PEAK", "2", 2.0),)}
+
+
+@pytest.mark.parametrize("path", ["circuit.cir", "./circuit.cir", "CIRCUIT.CIR"])
+@pytest.mark.parametrize("kind", ["csv", "text"])
+def test_the_netlist_of_the_run_is_not_an_output(python_solver, tmp_path, path, kind):
+    project = XyceProject("# title\npass\n", [OutputSpec("deck", path, kind)])
+    (tmp_path / "circuit.cir").touch()
+    with pytest.raises(ValueError if (tmp_path / path).exists() else XyceRunError, match="netlist|not produced"):
+        project.run(xyce_path=python_solver, run_dir=tmp_path / "run")

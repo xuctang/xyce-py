@@ -33,20 +33,25 @@ class OutputSpec:
     waveform table, ``text`` the text of the file, ``measurements`` the records of every
     step by step number. For measurements, ``path`` omits the step number, for example
     ``circuit.cir.mt`` for transient reports. A missing optional file leaves no entry.
+
+    Several outputs may read one file. ``exclusive`` says that one statement writes the
+    file alone, as a PrintDirective does. A run refuses two exclusive outputs when they
+    are one file where it runs, and every output that is the netlist itself.
     """
 
     name: str
     path: str
     kind: OutputKind = "csv"
     required: bool = True
+    exclusive: bool = False
 
     def __post_init__(self) -> None:
         _validate_non_empty_string(self.name, "name")
         check_output_path(_validate_non_empty_string(self.path, "path"))
         if self.kind not in ("csv", "text", "measurements"):
             raise ValueError("kind must be 'csv', 'text' or 'measurements'.")
-        if not isinstance(self.required, bool):
-            raise TypeError("required must be a boolean.")
+        if not isinstance(self.required, bool) or not isinstance(self.exclusive, bool):
+            raise TypeError("required and exclusive must be booleans.")
 
 
 @dataclass(frozen=True)
@@ -138,7 +143,7 @@ class PrintDirective:
 
     def output_spec(self) -> OutputSpec:
         """Return the CSV output that this directive writes."""
-        return OutputSpec(self.name, f"{self.name}.csv")
+        return OutputSpec(self.name, f"{self.name}.csv", exclusive=True)
 
 
 @dataclass(frozen=True)

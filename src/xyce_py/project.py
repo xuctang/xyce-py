@@ -246,7 +246,7 @@ class XyceProject:
         )
 
     def _specs(self) -> list[_native.OutputSpec]:
-        return [(spec.name, spec.path, spec.kind, spec.required) for spec in self.outputs]
+        return [(spec.name, spec.path, spec.kind, spec.required, spec.exclusive) for spec in self.outputs]
 
     def _result(self, result: _native.Result, *, keep: bool) -> XyceProjectResult:
         execution = _process_result(result[0])

@@ -11,9 +11,9 @@ from numpy.typing import NDArray
 _Path = str | PathLike[str]
 # command, working directory, return code, stdout, stderr, elapsed seconds
 Execution = tuple[list[str], Path, int, str, str, float]
-# name, path, kind ("csv", "measurements" or "text"), required.
+# name, path, kind ("csv", "measurements" or "text"), required, exclusive.
 # A measurement path leaves out the step number.
-OutputSpec = tuple[str, str, str, bool]
+OutputSpec = tuple[str, str, str, bool, bool]
 # name, text, value
 Measurement = tuple[str, str, float | None]
 # The column labels as Xyce wrote them, and the values by row and column

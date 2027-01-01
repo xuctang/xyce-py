@@ -89,7 +89,7 @@ def test_options_directive_rejects_duplicate_names_from_mapping_items():
 def test_print_directive_emits_csv_file_print_line():
     directive = PrintDirective('dc', ['V(1)', 'I(V1)'], name='nested/output', precision=17)
     assert directive.to_spice() == '.PRINT DC FORMAT=CSV FILE=nested/output.csv PRECISION=17 V(1) I(V1)'
-    assert directive.output_spec() == OutputSpec('nested/output', 'nested/output.csv')
+    assert directive.output_spec() == OutputSpec('nested/output', 'nested/output.csv', exclusive=True)
 
 @pytest.mark.parametrize('analysis', ['', ' ', '.DC', None, 3])
 def test_print_directive_rejects_invalid_analysis(analysis):

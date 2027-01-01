@@ -52,7 +52,7 @@ type NativeResult<'py> = (NativeExecution, Bound<'py, PyDict>);
 type NativePoint<'py> = (usize, Parameters, Option<NativeResult<'py>>, Option<PyErr>);
 /// The real and, if the voltage has one, the imaginary column.
 type VoltageColumns = (usize, Option<usize>);
-type NativeOutput = (String, String, String, bool);
+type NativeOutput = (String, String, String, bool, bool);
 
 fn records(measurements: Vec<Measurement>) -> Vec<Record> {
     measurements
@@ -176,6 +176,7 @@ fn failure(py: Python<'_>, failure: Failure) -> PyResult<PyErr> {
 
 fn run_error(py: Python<'_>, error: RunError) -> PyErr {
     match error {
+        RunError::Invalid(error) => value_error(error),
         RunError::Failed(failed) => failure(py, *failed).unwrap_or_else(|error| error),
         RunError::Io { path, source } => os_error(&path, source),
         RunError::Interrupted => PyKeyboardInterrupt::new_err(()),
@@ -217,7 +218,7 @@ fn solver(
 fn project(netlist: String, outputs: Vec<NativeOutput>) -> PyResult<Project> {
     let outputs = outputs
         .into_iter()
-        .map(|(name, path, kind, required)| {
+        .map(|(name, path, kind, required, exclusive)| {
             let kind = match kind.as_str() {
                 "csv" => OutputKind::Waveforms,
                 "measurements" => OutputKind::Measurements,
@@ -229,7 +230,8 @@ fn project(netlist: String, outputs: Vec<NativeOutput>) -> PyResult<Project> {
                 }
             };
             let spec = OutputSpec::new(name, path, kind).map_err(value_error)?;
-            Ok(if required { spec } else { spec.optional() })
+            let spec = if required { spec } else { spec.optional() };
+            Ok(if exclusive { spec.exclusive() } else { spec })
         })
         .collect::<PyResult<_>>()?;
     Project::new(netlist, outputs).map_err(value_error)

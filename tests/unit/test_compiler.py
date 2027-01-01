@@ -79,7 +79,7 @@ def test_project_appends_directives_in_order_and_collects_their_outputs():
         ".MEASURE TRAN_CONT Rise WHEN V(N_1)=1", ".END",
     ]
     assert project.outputs == (
-        OutputSpec("measurements", "circuit.cir.mt", "measurements"), OutputSpec("wave", "wave.csv"),
+        OutputSpec("measurements", "circuit.cir.mt", "measurements"), OutputSpec("wave", "wave.csv", exclusive=True),
         OutputSpec("fall", "circuit.cir_fall.mt", "measurements"),
         OutputSpec("rise", "circuit.cir_rise.mt", "measurements"), log,
     )
@@ -124,12 +124,28 @@ def test_unknown_rendered_key_fails_during_compilation():
         graph.compile_body()
 
 
-@pytest.mark.parametrize("names", [("waveforms", "waveforms"), ("a", "A")])
-def test_each_print_needs_a_file_of_its_own(names):
+@pytest.mark.parametrize("name", ["./out", "OUT", "Out", "o\u0308ut", "other"])
+def test_print_files_are_compared_as_the_volume_of_the_run_does(xyce_stub, tmp_path, name):
+    first = "\u00f6ut" if "\u0308" in name else "out"
     graph = series(1)
-    graph.add_directive(PrintDirective("DC", ["V(N_1)"], name=names[0]))
-    with pytest.raises(ValueError, match="name of its own"):
-        graph.compile_body().to_project([".OP", PrintDirective("DC", ["I(V1)"], name=names[1])])
+    graph.add_branch("out", "gnd", [VoltageSource("src", 3)])
+    graph.add_directive(PrintDirective("DC", ["V(N_1)"], name=first))
+    project = graph.compile_body().to_project([".OP", PrintDirective("DC", ["V(x)"], name=name)])
+    (tmp_path / f"{first}.csv").touch()
+    if (tmp_path / f"{name}.csv").exists():
+        with pytest.raises(ValueError, match="same file"):
+            project.run(run_dir=tmp_path / "run")
+        assert list((tmp_path / "run").iterdir()) == []
+    else:
+        outputs = project.run(run_dir=tmp_path / "run").outputs
+        assert [outputs[key].iloc[0, 0] for key in (first, name)] == [3, 1.5]
+
+
+def test_one_print_name_is_used_once():
+    graph = series(1)
+    graph.add_directive(PrintDirective("DC", ["V(N_1)"]))
+    with pytest.raises(ValueError, match="Duplicate"):
+        graph.compile_body().to_project([".OP", PrintDirective("DC", ["V(N_1)"])])
 
 
 def test_output_names_are_unique():

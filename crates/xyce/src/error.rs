@@ -76,6 +76,9 @@ impl error::Error for Failure {
 
 #[derive(Debug, Error)]
 pub enum RunError {
+    /// The outputs cannot be told apart on the volume of the run.
+    #[error(transparent)]
+    Invalid(InvalidOutput),
     /// The solver ran. Its files are kept.
     #[error(transparent)]
     Failed(Box<Failure>),

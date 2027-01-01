@@ -8,7 +8,7 @@ use tempfile::TempDir;
 
 use crate::{
     error::{FailureCause, InvalidOutput, RunError},
-    output::{Output, OutputSpec},
+    output::{Output, OutputSpec, check_files},
     process::{Execution, Solver},
 };
 
@@ -76,6 +76,11 @@ impl Project {
         let directory = RunDirectory::create(directory, &solver.temporary)?;
         let deck = directory.path().join(NETLIST_NAME);
         fs::write(&deck, netlist).map_err(RunError::io(&deck))?;
+        if let Err(error) = check_files(&self.outputs, directory.path()) {
+            // Nothing has run, so the directory stays usable.
+            let _ = fs::remove_file(deck);
+            return Err(error);
+        }
         // Xyce does not create the folders of its output files.
         for spec in &self.outputs {
             let folder = directory.path().join(spec.folder());
@@ -97,10 +102,23 @@ impl Project {
         if !execution.status.success() {
             return Err(RunError::failed(FailureCause::Unsuccessful, execution));
         }
-        let mut outputs = Vec::new();
+        let mut outputs: Vec<(String, Output)> = Vec::new();
+        let mut files = Vec::new();
         for spec in &self.outputs {
-            match spec.load(&execution.directory) {
-                Ok(Some(output)) => outputs.push((spec.name().into(), output)),
+            let file = spec.identity(&execution.directory);
+            // A file with two names is read once.
+            let loaded = files
+                .iter()
+                .position(|other| file.is_some() && *other == file);
+            let output = match loaded {
+                Some(index) => Ok(Some(outputs[index].1.clone())),
+                None => spec.load(&execution.directory),
+            };
+            match output {
+                Ok(Some(output)) => {
+                    outputs.push((spec.name().into(), output));
+                    files.push(file);
+                }
                 Ok(None) => {}
                 Err(error) => {
                     return Err(RunError::failed(FailureCause::Output(error), execution));
