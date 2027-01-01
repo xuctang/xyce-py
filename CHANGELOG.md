@@ -35,7 +35,8 @@ All notable public changes to `xyce-py` are documented here.
 | `output_format` | Always CSV. For other formats use native text and an `OutputSpec` |
 | `read_measurements` | `result.measurements()`, or `parse_measurement_records(text)` |
 | `run_xyce_netlist`, `XyceExecutionResult` | `XyceProject(text, outputs).run()` |
-| `XyceWorkflowSpec`, `XyceWorkflowResult`, `XyceWorkflowError` | `run_xyce(args, cwd=folder)`, which returns any exit code as a result |
+| `XyceWorkflowSpec`, `XyceWorkflowResult`, `XyceWorkflowError` | `run_xyce(args, xyce_path=program, cwd=folder)`, which returns any exit code as a result |
+| `expected_outputs` of a workflow | Read the files from `cwd` after checking the exit code, as in the example below |
 | `XyceOutputSpec`, `XyceReportSpec` | `OutputSpec`, `PrintDirective`, `MeasureDirective` |
 | `XyceFeatureConfig` and the analysis, model and device specs | Native text or circuit elements |
 | `base_out_dir`, `run_name`, `target_dir`, `keep_run_dir` | `run_dir` |
@@ -45,7 +46,19 @@ All notable public changes to `xyce-py` are documented here.
 | `XyceMonteCarloSweep`, `MonteCarloParameter` | `project.sweep(random_points({"R": UniformDistribution(900, 1100)}, samples, seed))`. The same seed and order give the points of 1.x |
 | `xyce-py run --target-dir`, `--base-out-dir`, `--run-name`, `--discard-run-dir`, `--name` | `--run-dir`, or nothing to discard the files |
 | `solve_time_sec`, `netlist_path`, `project` in the JSON of `xyce-py run` | `elapsed_sec`. The other two are gone. An output has its declared `path`, and `run_dir` is null unless the files are kept |
-| XDM and ADMS adapters | The tools themselves, before the run |
+| XDM and ADMS adapters | The tools themselves, for example with `run_xyce` as below |
+
+A 1.x workflow with a required and an optional output becomes:
+
+```python
+from xyce_py import read_csv_output, run_xyce
+
+result = run_xyce(["model.sp"], xyce_path="xdm", cwd=folder)
+if result.returncode != 0:
+    raise RuntimeError(f"xdm failed ({result.returncode}): {result.stderr}")
+translated = (folder / "translated.cir").read_text()  # Required: an error if it is missing
+waves = read_csv_output(folder / "waves.csv") if (folder / "waves.csv").exists() else None
+```
 
 ## 1.0.1 - 2026-07-07
 
