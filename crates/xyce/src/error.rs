@@ -28,6 +28,11 @@ pub enum OutputError {
 #[error("{0}")]
 pub struct InvalidOutput(pub(crate) String);
 
+/// Bounds or moments that describe no distribution.
+#[derive(Debug, Error)]
+#[error("{0}")]
+pub struct InvalidDistribution(pub(crate) &'static str);
+
 /// Why a started solver gave no usable result.
 #[derive(Debug)]
 pub enum FailureCause {

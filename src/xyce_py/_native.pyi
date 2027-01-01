@@ -60,6 +60,24 @@ class Sweep:
     def stop(self) -> None:
         """Stop the running points and end the iteration."""
 
+@final
+class RandomPoints:
+    """The values of random points, in the order of the distributions.
+
+    A distribution is ("uniform", low, high) or ("normal", mean, deviation). The seed is
+    given by its 32-bit words, least first.
+    """
+
+    def __new__(
+        cls, distributions: Sequence[tuple[str, float, float]], samples: int, seed: Sequence[int]
+    ) -> RandomPoints: ...
+    def __iter__(self) -> Iterator[list[float]]: ...
+    def __next__(self) -> list[float]: ...
+
+def check_distribution(kind: str, first: float, second: float) -> None: ...
+def with_parameters(netlist: str, parameters: _Parameters) -> str:
+    """The netlist that a sweep runs for these parameters."""
+
 def find_xyce_executable() -> str: ...
 def run_xyce(
     args: Sequence[str],

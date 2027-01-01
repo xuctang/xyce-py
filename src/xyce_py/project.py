@@ -15,7 +15,7 @@ import pandas as pd
 from . import _native
 from ._native import XyceRunError
 from ._spice import FrozenMapping, owned_items, validate_non_empty_string
-from .directives import DirectiveValue, OutputSpec, ParameterDirective
+from .directives import DirectiveValue, OutputSpec, point_directives
 
 
 @dataclass(frozen=True)
@@ -107,7 +107,8 @@ class XyceProjectResult:
 
     ``run_dir`` keeps the files of the run. It is None when the run used a private
     directory, which is removed after loading. For a point of a sweep, ``project`` is
-    the swept project without the values of the point.
+    the swept project without the values of the point. Its solved text is
+    ``project.netlist_for_point(run.parameters)``.
     """
 
     project: XyceProject = field(repr=False)
@@ -200,15 +201,6 @@ class SweepRunResult:
         return self._result
 
 
-def _point_directives(parameters: Mapping[str, DirectiveValue]) -> tuple[ParameterDirective, ...]:
-    if not isinstance(parameters, Mapping):
-        raise TypeError("Each sweep point must be a parameter mapping.")
-    point = tuple(ParameterDirective(name, value) for name, value in parameters.items())
-    if len({item.name.upper() for item in point}) != len(point):
-        raise ValueError(f"Duplicate sweep parameter name in {list(parameters)}.")
-    return point
-
-
 @dataclass(frozen=True)
 class XyceProject:
     """A native netlist and the files to load after a successful run.
@@ -270,6 +262,14 @@ class XyceProject:
                 outputs[name] = _frame(output)
         return XyceProjectResult(self, execution, outputs, execution.cwd if keep else None)
 
+    def netlist_for_point(self, parameters: Mapping[str, DirectiveValue]) -> str:
+        """Return the netlist that a sweep runs for a point, such as ``run.parameters``.
+
+        Its .PARAM lines follow the title and win over later definitions. To solve the point
+        again, sweep it alone: ``project.sweep([run.parameters])``.
+        """
+        return _native.with_parameters(self.netlist, _rendered(parameters))
+
     def sweep(
         self,
         points: Iterable[Mapping[str, DirectiveValue]],
@@ -285,18 +285,21 @@ class XyceProject:
         same name, also in included files. Parameters inside a subcircuit keep their scope.
         At most ``max_workers`` points are in flight, and points are consumed as needed.
         Point ``i`` uses the directory ``run_dir/i``, where ``run_dir`` must be new or empty.
-        Random samples come from the caller, whose study owns the distribution and the seed.
+        ``random_points`` draws seeded points, and any other iterable of mappings works too.
 
         A solver failure becomes the outcome of its point. Input, configuration and solver
         discovery errors propagate. See `XyceSweep` for ending a sweep early.
         """
         if isinstance(max_workers, bool):
             raise TypeError("max_workers must be an integer.")
-        rendered = ([(item.name, str(item.value)) for item in _point_directives(point)] for point in points)
         return XyceSweep(self, run_dir is not None, _native.Sweep(
-            self.netlist, self._specs(), rendered,
+            self.netlist, self._specs(), map(_rendered, points),
             max_workers=max_workers, xyce_path=xyce_path, run_dir=run_dir, timeout=timeout,
         ))
+
+
+def _rendered(parameters: Mapping[str, DirectiveValue]) -> list[tuple[str, str]]:
+    return [(item.name, str(item.value)) for item in point_directives(parameters)]
 
 
 class XyceSweep(Iterator[SweepRunResult]):

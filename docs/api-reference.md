@@ -165,6 +165,13 @@ Obtain it from CircuitGraph.compile_body().
   Print and measure directives declare their own outputs. ``outputs`` adds files
   that native text writes.
 
+### `NormalDistribution`
+
+`NormalDistribution(mean, stddev)`
+
+Normal values with this mean and standard deviation.
+
+
 ### `OptionsDirective`
 
 `OptionsDirective(package, values)`
@@ -254,6 +261,13 @@ Accessing ``result`` raises the solver error of a failed point.
 - `SweepRunResult.result`
   Return this point's project result, or raise its saved error.
 
+### `UniformDistribution`
+
+`UniformDistribution(low, high)`
+
+Values between ``low`` and ``high``.
+
+
 ### `VoltageSource`
 
 `VoltageSource(name, dc_value, *, ac=None, transient=None)`
@@ -283,6 +297,11 @@ Xyce parses the supplied text as written, including decks ending at EOF.
 supplies it. The project keeps a copy. As in Xyce, names that differ only in the case of
 ASCII letters are one node.
 
+- `XyceProject.netlist_for_point(parameters)`
+  Return the netlist that a sweep runs for a point, such as ``run.parameters``.
+
+  Its .PARAM lines follow the title and win over later definitions. To solve the point
+  again, sweep it alone: ``project.sweep([run.parameters])``.
 - `XyceProject.run(*, run_dir=None, xyce_path=None, timeout=None)`
   Run the netlist as circuit.cir in its own directory and load the declared outputs.
 
@@ -296,7 +315,7 @@ ASCII letters are one node.
   same name, also in included files. Parameters inside a subcircuit keep their scope.
   At most ``max_workers`` points are in flight, and points are consumed as needed.
   Point ``i`` uses the directory ``run_dir/i``, where ``run_dir`` must be new or empty.
-  Random samples come from the caller, whose study owns the distribution and the seed.
+  ``random_points`` draws seeded points, and any other iterable of mappings works too.
 
   A solver failure becomes the outcome of its point. Input, configuration and solver
   discovery errors propagate. See `XyceSweep` for ending a sweep early.
@@ -311,7 +330,8 @@ Loaded outputs and process evidence of a successful run.
 
 ``run_dir`` keeps the files of the run. It is None when the run used a private
 directory, which is removed after loading. For a point of a sweep, ``project`` is
-the swept project without the values of the point.
+the swept project without the values of the point. Its solved text is
+``project.netlist_for_point(run.parameters)``.
 
 - `XyceProjectResult.elapsed_sec`
   Wall time in seconds for the Xyce process, excluding output loading.
@@ -375,6 +395,17 @@ Return every measurement in file order, including repeated events and FAILED.
 
 An incomplete entry raises ValueError. The text may end without a line end, which the
 report files of a run may not.
+
+### `random_points`
+
+`random_points(parameters, samples, seed=0)`
+
+Draw independent points for `XyceProject.sweep`, each one when it is needed.
+
+A seed always gives the same points: those of one ``random.Random(seed)`` whose
+``uniform`` and ``gauss`` are called point after point in the order of the parameters,
+as in version 1. For other distributions or correlated parameters, sweep points from
+your own generator.
 
 ### `read_csv_output`
 

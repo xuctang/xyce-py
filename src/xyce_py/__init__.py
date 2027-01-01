@@ -7,6 +7,7 @@ from .project import (
     MeasurementResult, SweepRunResult, XyceProcessResult, XyceProject, XyceProjectResult, XyceSweep,
     parse_measurement_records, read_csv_output, run_xyce,
 )
+from .sampling import NormalDistribution, UniformDistribution, random_points
 from .elements import (
     BJT, MOSFET, BehavioralSource, Capacitor, CircuitElement, CurrentSource, Diode, Inductor, NTerminalDevice,
     RawNTerminalDevice, RawTwoTerminalElement, Resistor, Subcircuit, VoltageSource,
@@ -27,6 +28,7 @@ __all__ = [
     "MeasurementResult",
     "NTerminalDevice",
     "NetlistBody",
+    "NormalDistribution",
     "OptionsDirective",
     "OutputSpec",
     "ParameterDirective",
@@ -36,6 +38,7 @@ __all__ = [
     "Resistor",
     "Subcircuit",
     "SweepRunResult",
+    "UniformDistribution",
     "VoltageSource",
     "XyceProcessResult",
     "XyceProject",
@@ -44,6 +47,7 @@ __all__ = [
     "XyceSweep",
     "find_xyce_executable",
     "parse_measurement_records",
+    "random_points",
     "read_csv_output",
     "run_xyce",
 ]

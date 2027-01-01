@@ -147,8 +147,10 @@ impl Work {
     }
 }
 
-/// Insert the parameters after the title, in the line ends of the deck.
-fn with_parameters(netlist: &str, parameters: &[(String, String)]) -> String {
+/// The netlist that a sweep runs for a point: the parameters follow the title, in
+/// the line ends of the deck. Xyce takes the first definition of a parameter, which
+/// the sweep also demands with `-redefined_params usefirst`.
+pub fn with_parameters(netlist: &str, parameters: &[(String, String)]) -> String {
     let title = netlist.find(['\r', '\n']).unwrap_or(netlist.len());
     let (title, body) = netlist.split_at(title);
     let newline = ["\r\n", "\r", "\n"]

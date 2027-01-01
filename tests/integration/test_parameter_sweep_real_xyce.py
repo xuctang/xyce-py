@@ -38,6 +38,8 @@ def test_point_replaces_the_definition_of_the_deck(definitions, newline):
     assert voltages(project, [{"RTOP": 1000}, {"rtop": "3k"}]) == pytest.approx([5, 2.5])
     if definitions and definitions.count("RTOP") < 2:
         assert project.run().outputs["out"].iloc[0, 0] == pytest.approx(1)
+    alone = XyceProject(project.netlist_for_point({"RTOP": 1000}), OUT)
+    assert alone.run().outputs["out"].iloc[0, 0] == pytest.approx(5)
 
 
 @pytest.mark.parametrize("keyword", [".PARAM", ".GLOBAL_PARAM"])

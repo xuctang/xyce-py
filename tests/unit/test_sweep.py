@@ -47,6 +47,19 @@ def test_point_replaces_the_value_of_the_deck(python_solver):
     assert ECHO.run(xyce_path=python_solver).outputs["r"].iloc[0, 0] == 9
 
 
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_the_netlist_of_a_point_is_what_the_sweep_ran(python_solver, tmp_path, newline):
+    project = XyceProject(ECHO.netlist.replace("\n", newline), ECHO.outputs)
+    run, = project.sweep([{"R": 0.1, "C": "{2*R}"}], xyce_path=python_solver, run_dir=tmp_path / "sweep")
+    text = project.netlist_for_point(run.parameters)
+    assert text == project.netlist_for_point({"R": 0.1, "C": "{2*R}"})
+    assert text.split(newline)[:4] == ["# title", ".PARAM R=0.1", ".PARAM C={2*R}", ".PARAM R=9"]
+    assert (tmp_path / "sweep" / "0" / "circuit.cir").read_bytes() == text.encode()
+    assert XyceProject(text, project.outputs).run(xyce_path=python_solver).outputs["r"].iloc[0, 0] == value(run) == 0.1
+    with pytest.raises(ValueError):
+        project.netlist_for_point({"R": 1, "r": 2})
+
+
 def test_sweep_directory_must_be_new_or_empty(python_solver, tmp_path):
     (tmp_path / "sweep").mkdir()
     (tmp_path / "sweep" / "note").touch()

@@ -28,8 +28,9 @@ use pyo3::{
     types::{PyDict, PyIterator, PyString, PyTuple},
 };
 use xyce::{
-    Execution, Failure, FailureCause, Interrupt, Measurement, NodeVoltage, Output, OutputError,
-    OutputKind, OutputSpec, Parameters, Project, RunError, RunResult, Solver, Waveforms,
+    Distribution, Execution, Failure, FailureCause, Interrupt, Measurement, NodeVoltage, Output,
+    OutputError, OutputKind, OutputSpec, Parameters, Project, RunError, RunResult, Solver,
+    Waveforms,
 };
 
 create_exception!(
@@ -212,6 +213,18 @@ fn solver(
     let tempfile = py.import("tempfile")?;
     solver.temporary = tempfile.call_method0("gettempdir")?.extract()?;
     Ok(solver)
+}
+
+/// A distribution as `(kind, low or mean, high or deviation)`.
+type NativeDistribution = (String, f64, f64);
+
+fn distribution((kind, first, second): NativeDistribution) -> PyResult<Distribution> {
+    match kind.as_str() {
+        "uniform" => Distribution::uniform(first, second),
+        "normal" => Distribution::normal(first, second),
+        _ => return Err(PyValueError::new_err("kind must be 'uniform' or 'normal'.")),
+    }
+    .map_err(value_error)
 }
 
 fn project(netlist: String, outputs: Vec<NativeOutput>) -> PyResult<Project> {
@@ -420,6 +433,47 @@ mod _native {
             let sweep = self.lock().ok().and_then(|mut open| open.take());
             interruptible(py, &self.interrupt, || drop(sweep))
         }
+    }
+
+    /// The netlist that a sweep runs for these parameters.
+    #[pyfunction]
+    fn with_parameters(netlist: &str, parameters: Parameters) -> String {
+        xyce::with_parameters(netlist, &parameters)
+    }
+
+    /// The values of random points in the order of the distributions.
+    #[pyclass]
+    struct RandomPoints(xyce::RandomPoints);
+
+    #[pymethods]
+    impl RandomPoints {
+        #[new]
+        fn new(
+            distributions: Vec<NativeDistribution>,
+            samples: NonZeroUsize,
+            seed: Vec<u32>,
+        ) -> PyResult<Self> {
+            let parameters = distributions
+                .into_iter()
+                .map(|entry| Ok((String::new(), distribution(entry)?)))
+                .collect::<PyResult<_>>()?;
+            let points = xyce::RandomPoints::new(parameters, samples.get(), &seed);
+            Ok(Self(points))
+        }
+
+        fn __iter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
+            slf
+        }
+
+        fn __next__(&mut self) -> Option<Vec<f64>> {
+            self.0.next_values()
+        }
+    }
+
+    /// Raise `ValueError` unless the numbers describe a distribution.
+    #[pyfunction]
+    fn check_distribution(kind: String, first: f64, second: f64) -> PyResult<()> {
+        distribution((kind, first, second)).map(drop)
     }
 
     /// The column labels as Xyce wrote them, and the values by row and column.

@@ -74,6 +74,15 @@ class ParameterDirective:
         return f".PARAM {self.name}={self.value}"
 
 
+def point_directives(parameters: Mapping[str, DirectiveValue]) -> tuple[ParameterDirective, ...]:
+    if not isinstance(parameters, Mapping):
+        raise TypeError("Each sweep point must be a parameter mapping.")
+    point = tuple(ParameterDirective(name, value) for name, value in parameters.items())
+    if len({item.name.upper() for item in point}) != len(point):
+        raise ValueError(f"Duplicate sweep parameter name in {list(parameters)}.")
+    return point
+
+
 @dataclass(frozen=True)
 class OptionsDirective:
     """The options of one Xyce package. Options that you do not set, such as GMIN, keep the default of Xyce."""
