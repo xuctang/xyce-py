@@ -17,6 +17,7 @@ htmlcov/
 # Packaging artifacts
 build/
 dist/
+target/
 *.egg-info/
 pip-wheel-metadata/
 
