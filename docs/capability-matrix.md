@@ -2,8 +2,8 @@
 
 | Need | Entry point | Result |
 | --- | --- | --- |
-| Build without a solver | `graph.compile_body()` | Native lines, node maps and expanded topology |
-| Operating point, transient, AC, DC, noise | `graph.simulate(".TRAN 1u 1m")` | Waveforms and graph projection |
+| Build without a solver | `graph.compile_body()` | Native lines and node names |
+| Operating point, transient, AC, DC, noise | `graph.simulate(".TRAN 1u 1m")` | Waveforms and voltages by node |
 | Graph plus advanced analysis | `graph.compile_body().to_project()` | Managed netlist with named outputs |
 | Complete native text | `XyceProject` | Declared tables, texts and measurements |
 | Existing file or staged solver run | `run_xyce` | Process status, timing and logs, with files left to the caller |

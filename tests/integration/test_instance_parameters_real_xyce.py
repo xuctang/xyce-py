@@ -29,9 +29,9 @@ def test_subcircuit_parameters_replace_their_defaults(graph):
     graph.add_directive(".SUBCKT DIV a b c PARAMS: TOP=1k BOTTOM=1k\nR1 a b {TOP}\nR2 b c {BOTTOM}\n.ENDS")
     graph.add_device(Subcircuit("given", "DIV", 3, parameters={"TOP": 3000}), ["in", "x", "gnd"])
     graph.add_device(Subcircuit("default", "DIV", 3), ["in", "y", "gnd"])
-    nodes = graph.simulate(".OP", precision=12).solved_graph().nodes
-    assert nodes["x"]["solved_voltage"] == pytest.approx(2.5)
-    assert nodes["y"]["solved_voltage"] == pytest.approx(5)
+    nodes = graph.simulate(".OP", precision=12).node_voltages()
+    assert nodes["x"] == pytest.approx(2.5)
+    assert nodes["y"] == pytest.approx(5)
 
 
 def test_diode_area_shifts_the_junction_voltage(graph):
@@ -39,8 +39,8 @@ def test_diode_area_shifts_the_junction_voltage(graph):
         graph.add_branch("gnd", name, [CurrentSource(name, 1e-3)])
         graph.add_branch(name, "gnd", [Diode(name, "DM", parameters={"AREA": area})])
     graph.add_directive(".MODEL DM D (IS=1e-14 N=1)")
-    nodes = graph.simulate(".OP", precision=12).solved_graph().nodes
-    shift = nodes["small"]["solved_voltage"] - nodes["large"]["solved_voltage"]
+    nodes = graph.simulate(".OP", precision=12).node_voltages()
+    shift = nodes["small"] - nodes["large"]
     thermal_voltage = 1.380649e-23 * 300.15 / 1.602176634e-19
     assert shift == pytest.approx(thermal_voltage * math.log(8), rel=1e-4)
 
@@ -48,5 +48,5 @@ def test_diode_area_shifts_the_junction_voltage(graph):
 def test_ac_signal_accepts_magnitude_and_phase(graph):
     graph.add_branch("gnd", "out", [CurrentSource("s", 0, ac="2m 30")])
     graph.add_branch("out", "gnd", [Resistor("r", 1000)])
-    voltage = graph.simulate(".AC LIN 1 1 1", precision=12).solved_graph().nodes["out"]["solved_voltage"]
+    voltage = graph.simulate(".AC LIN 1 1 1", precision=12).node_voltages()["out"]
     assert voltage == pytest.approx(2 * cmath.exp(1j * math.pi / 6))

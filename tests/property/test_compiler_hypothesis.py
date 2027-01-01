@@ -22,14 +22,12 @@ def test_series_branches_expand_without_changing_user_nodes(branch_lengths):
         ]
         circuit.add_branch(f"n{branch}", "gnd", elements)
     body = circuit.compile_body()
-    hidden = [key for key, data in body.expanded_graph.nodes(data=True) if data.get("is_hidden")]
-    assert len("\n".join(body.lines).splitlines()) == 1 + sum(branch_lengths)
+    lines = [line for block in body.lines[1:] for line in block.splitlines()]
+    assert len(lines) == sum(branch_lengths)
     assert len(body.user_to_spice_node) == len(branch_lengths) + 1
-    assert len(set(hidden)) == len(hidden) == sum(branch_lengths) - len(branch_lengths)
-    assert body.expanded_graph.number_of_edges() == sum(branch_lengths)
-    assert all(len(data["elements"]) == 1 for _, _, data in body.expanded_graph.edges(data=True))
+    inner = {node for line in lines for node in line.split()[1:3]} - set(body.user_to_spice_node.values())
+    assert len(inner) == sum(branch_lengths) - len(branch_lengths)
     assert set(body.user_to_spice_node) == set(circuit.G)
-    assert set(body.spice_to_user_node.values()) == set(circuit.G)
     assert body.user_to_spice_node["gnd"] == "0"
     assert list(body.user_to_spice_node.values()).count("0") == 1
 
@@ -43,6 +41,5 @@ def test_compiler_maps_each_user_node_to_one_spice_node(node_names):
         circuit.add_branch(node_name, 'gnd', [Resistor(f'r{index}', index + 1)])
     compiler = circuit.compile_body()
     assert set(compiler.user_to_spice_node) == set(circuit.G.nodes)
-    assert set(compiler.spice_to_user_node.values()) == set(circuit.G.nodes)
-    assert len(compiler.user_to_spice_node) == len(compiler.spice_to_user_node)
+    assert len(set(compiler.user_to_spice_node.values())) == len(circuit.G)
     assert compiler.user_to_spice_node['gnd'] == '0'

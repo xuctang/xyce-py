@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import networkx as nx
 import pandas as pd
 import pytest
 
@@ -17,47 +16,22 @@ def test_translated_waveforms_leaves_unmapped_voltage_columns_unchanged():
     assert list(translated.columns) == ['V(vin)', 'V(N_999)']
 
 
-def test_solved_graph_returns_copy_with_node_voltage_annotations():
-    original_graph = nx.MultiDiGraph()
-    original_graph.add_node('gnd', is_ground=True)
-    original_graph.add_node('vin')
-    original_graph.add_node('vout')
-    waveforms = pd.DataFrame({'V(N_1)': [10.0], 'V(N_2)': [5.0], 'V(0)': [0.0], 'V(N_999)': [99.0], 'I(V_supply)': [0.01]})
-    result = waveform_result(waveforms, {'N_1': 'vin', 'N_2': 'vout', '0': 'gnd'}, original_graph)
-    solved_graph = result.solved_graph()
-    assert solved_graph is not original_graph
-    assert solved_graph.nodes['vin']['solved_voltage'] == 10.0
-    assert solved_graph.nodes['vout']['solved_voltage'] == 5.0
-    assert 'solved_voltage' not in solved_graph.nodes['gnd']
-    assert 'solved_voltage' not in original_graph.nodes['vin']
-
-
-def test_solved_graph_uses_selected_waveform_row():
-    original_graph = nx.MultiDiGraph()
-    original_graph.add_node('vout')
-    result = waveform_result(pd.DataFrame({'TIME': [0.0, 1.0], 'V(N_1)': [1.0, 2.0]}), {'N_1': 'vout'}, original_graph)
-    solved_graph = result.solved_graph(row=1)
-    assert solved_graph.nodes['vout']['solved_voltage'] == 2.0
+def test_node_voltages_select_a_row_and_leave_ground_and_unknown_nodes_out():
+    waveforms = pd.DataFrame({'V(N_1)': [10.0, 20.0], 'V(N_2)': [5.0, 6.0], 'V(0)': [0.0, 0.0], 'V(N_999)': [99.0, 99.0], 'I(V_s)': [0.01, 0.02]})
+    result = waveform_result(waveforms, {'N_1': 'vin', 'N_2': ('out', 1), '0': 'gnd'})
+    assert result.node_voltages() == {'vin': 10.0, ('out', 1): 5.0}
+    assert result.node_voltages(row=1) == result.node_voltages(row=-1) == {'vin': 20.0, ('out', 1): 6.0}
 
 
 @pytest.mark.parametrize('reverse_columns', [False, True])
-def test_ac_results_translate_and_project_complete_complex_pairs(reverse_columns):
-    graph = nx.MultiDiGraph()
-    graph.add_nodes_from(['vout', 'partial', 'gnd'])
+def test_ac_results_translate_and_combine_complete_complex_pairs(reverse_columns):
     frame = pd.DataFrame({'FREQ': [1, 2], 'V(N_1)': [99, 99], 'Re(V(N_1))': [0.5, 0.25], 'Im(V(N_1))': [-0.5, -0.75], 'Re(V(N_2))': [1, 2], 'Im(V(UNKNOWN))': [3, 4], 'Re(V(0))': [0, 0], 'Im(V(0))': [0, 0]})
     if reverse_columns:
         frame = frame[frame.columns[::-1]]
-    result = waveform_result(frame.copy(), {'N_1': 'vout', 'N_2': 'partial', '0': 'gnd'}, graph)
-    translated = result.translated_waveforms()
-    solved = result.solved_graph(row=1)
-    assert 'Re(V(vout))' in translated
-    assert 'Im(V(vout))' in translated
-    assert 'Re(V(partial))' in translated
-    assert 'Im(V(UNKNOWN))' in translated
-    assert solved.nodes['vout']['solved_voltage'] == complex(0.25, -0.75)
-    assert 'solved_voltage' not in solved.nodes['partial']
-    assert 'solved_voltage' not in solved.nodes['gnd']
-    assert 'solved_voltage' not in graph.nodes['vout']
+    result = waveform_result(frame.copy(), {'N_1': 'vout', 'N_2': 'partial', '0': 'gnd'})
+    assert set(result.translated_waveforms()) == {
+        'FREQ', 'V(vout)', 'Re(V(vout))', 'Im(V(vout))', 'Re(V(partial))', 'Im(V(UNKNOWN))', 'Re(V(gnd))', 'Im(V(gnd))'}
+    assert result.node_voltages(row=1) == {'vout': complex(0.25, -0.75)}
     pd.testing.assert_frame_equal(result.waveforms, frame)
 
 
@@ -78,26 +52,18 @@ def test_translated_waveforms_handles_non_string_and_duplicate_columns():
     assert list(original.columns) == ['V(N_1)', 'V(N_1)', 7]
 
 
-@pytest.mark.parametrize('row', [True, '0', 0.0])
-def test_solved_graph_rejects_invalid_row_type(row):
+def test_node_voltages_reject_rows_that_do_not_exist():
     result = waveform_result(pd.DataFrame({'V(N_1)': [1.0]}), {'N_1': 'vin'})
-    with pytest.raises(TypeError, match='row must be an integer'):
-        result.solved_graph(row=row)
+    with pytest.raises(TypeError):
+        result.node_voltages(row='0')
+    with pytest.raises(IndexError):
+        result.node_voltages(row=1)
 
 
-@pytest.mark.parametrize('row', [-1, 1])
-def test_solved_graph_rejects_out_of_range_row(row):
-    result = waveform_result(pd.DataFrame({'V(N_1)': [1.0]}), {'N_1': 'vin'})
-    with pytest.raises(IndexError, match='row is out of range'):
-        result.solved_graph(row=row)
-
-
-def test_solved_graph_rejects_existing_solved_voltage_attribute():
-    original_graph = nx.MultiDiGraph()
-    original_graph.add_node('vin', solved_voltage=3.0)
-    result = waveform_result(pd.DataFrame({'V(N_1)': [1.0]}), {'N_1': 'vin'}, original_graph)
-    with pytest.raises(RuntimeError, match="Attribute 'solved_voltage' already exists"):
-        result.solved_graph()
+def test_raw_projects_can_name_their_nodes_in_any_case():
+    result = waveform_result(pd.DataFrame({'V(OUT)': [1.0]}), {'out': 'load'})
+    assert list(result.translated_waveforms()) == ['V(load)']
+    assert result.node_voltages() == {'load': 1.0}
 
 
 @pytest.mark.parametrize("column, expected", [
@@ -123,33 +89,22 @@ def test_translation_rejects_integer_string_label_ambiguity():
     assert result.waveforms.iloc[0].tolist() == [1, 2]
 
 
-def test_projection_uses_complete_native_complex_pairs_and_ignores_derived_quantities():
-    graph = nx.MultiDiGraph()
-    graph.add_nodes_from(["complex", "derived", "partial"])
+def test_node_voltages_ignore_derived_quantities_and_half_pairs():
     frame = pd.DataFrame({
         " vi ( n_1 ) ": [-2], "VR(N_1)": [1],
         "V(N_1,N_2)": [10], "VM(N_2)": [5],
         "VP(N_2)": [1], "VDB(N_2)": [2], "Re(V(N_3))": [3],
     })
-    result = waveform_result(frame, {"N_1": "complex", "N_2": "derived", "N_3": "partial"}, graph)
-    solved = result.solved_graph()
-    assert solved.nodes["complex"]["solved_voltage"] == complex(1, -2)
-    assert "solved_voltage" not in solved.nodes["derived"]
-    assert "solved_voltage" not in solved.nodes["partial"]
+    result = waveform_result(frame, {"N_1": "complex", "N_2": "derived", "N_3": "partial"})
+    assert result.node_voltages() == {"complex": complex(1, -2)}
 
 
-def test_duplicate_header_identity_survives_column_selection_and_reordering(tmp_path):
+def test_repeated_columns_keep_the_labels_of_xyce(tmp_path):
     path = tmp_path / "waves.csv"
-    path.write_text("V(N_1),V(N_1),V(N_1).1,V(N_2)\n1,2,3,4\n")
+    path.write_text("V(N_1),V(N_1),V(N_1).1,V(N_2)\n1,1,3,4\n")
     frame = read_csv_output(path)
-    assert list(frame) == ["V(N_1)", "V(N_1).2", "V(N_1).1", "V(N_2)"]
-    graph = nx.MultiDiGraph()
-    graph.add_nodes_from(["a", "b"])
-    result = waveform_result(frame, {"N_1": "a", "N_2": "b"}, graph)
-    assert list(result.translated_waveforms()) == ["V(a)", "V(a).2", "V(N_1).1", "V(b)"]
+    assert list(frame) == ["V(N_1)", "V(N_1)", "V(N_1).1", "V(N_2)"]
+    result = waveform_result(frame, {"N_1": "a", "N_2": "b"})
+    assert list(result.translated_waveforms()) == ["V(a)", "V(a)", "V(N_1).1", "V(b)"]
     with pytest.raises(ValueError, match="Multiple voltage"):
-        result.solved_graph()
-    selected = frame.iloc[:, [3, 2, 1]]
-    result = waveform_result(selected, result.spice_to_user_node, graph)
-    assert list(result.translated_waveforms()) == ["V(b)", "V(N_1).1", "V(a).2"]
-    assert result.solved_graph().nodes["a"]["solved_voltage"] == 2
+        result.node_voltages()

@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 from typing import Literal, Union
 
-from ._spice import FrozenMapping, format_spice_value, owned_items
+from ._spice import format_spice_value, owned_items
 from ._spice import validate_spice_identifier as _validate_spice_identifier
 from ._spice import validate_non_empty_string as _validate_non_empty_string
 
@@ -73,7 +73,7 @@ class ParameterDirective:
 
 @dataclass(frozen=True)
 class OptionsDirective:
-    """An immutable, case-insensitive Xyce option package."""
+    """The options of one Xyce package."""
 
     package: str
     values: Mapping[str, DirectiveValue]
@@ -96,7 +96,7 @@ class OptionsDirective:
                 raise ValueError("An option value must be a single value without assignments or comments.")
             normalized_values[option_name] = value
         object.__setattr__(self, "package", package)
-        object.__setattr__(self, "values", FrozenMapping(normalized_values))
+        object.__setattr__(self, "values", normalized_values)
 
     def to_spice(self) -> str:
         options = " ".join(f"{key}={value}" for key, value in self.values.items())

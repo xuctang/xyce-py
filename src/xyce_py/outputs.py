@@ -103,17 +103,6 @@ def read_csv_output(csv_path: Path | str) -> pd.DataFrame:
     for column, dtype in frame.dtypes.items():
         if dtype.kind not in "iuf":
             raise ValueError(f"Non-numeric data in waveform column {column!r} in {csv_path}")
-    # pandas disambiguates labels positionally. Keep the actual correspondence
-    # so a literal suffix, a reordered frame or a column subset remains valid.
-    originals = {
-        column: name for column, name in zip(frame.columns, stream.names, strict=True)
-        if column != name
-    }
-    if originals:
-        frame.attrs["_xyce_native_columns"] = originals
+    # pandas renames repeated labels. Keep those of Xyce.
+    frame.columns = stream.names
     return frame
-
-
-def native_waveform_columns(frame: pd.DataFrame) -> list[object]:
-    originals = frame.attrs.get("_xyce_native_columns", {})
-    return [originals.get(column, column) for column in frame.columns]

@@ -27,7 +27,7 @@ def test_simulate_ac_rc_low_pass_real_xyce():
         observed = complex(row["Re(V(vout))"], row["Im(V(vout))"])
         # Linear circuit, with an allowance for the CSV's decimal precision.
         assert observed == pytest.approx(expected, rel=1e-7, abs=0)
-        assert result.solved_graph(row=int(row_index)).nodes["vout"]["solved_voltage"] == observed
+        assert result.node_voltages(row=int(row_index))["vout"] == observed
 
 
 def test_simulate_ac_returns_frequency_and_requested_voltage_columns():
@@ -51,4 +51,4 @@ def test_ac_cutoff_voltage_has_expected_real_and_imaginary_components():
     circuit.add_branch("vout", "gnd", [Capacitor("c", 1e-6)])
     cutoff = str(1 / (2 * math.pi * 1e-3))
     result = circuit.simulate(f".AC LIN 1 {cutoff} {cutoff}")
-    assert result.solved_graph().nodes["vout"]["solved_voltage"] == pytest.approx(0.5 - 0.5j)
+    assert result.node_voltages()["vout"] == pytest.approx(0.5 - 0.5j)

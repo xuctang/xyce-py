@@ -2,15 +2,15 @@
 
 ## Graphs and results
 
-- Use `graph.simulate(".OP")`, or a `.TRAN`, `.AC` or `.DC` statement, in place of the separate methods. `.NOISE` works in the same way. Replace `inplace=True` with `result.solved_graph(row=0)`. The input graph remains reusable. The selected row supplies absolute single-node voltages and complete AC real/imaginary pairs.
-- Use `graph.compile_body()` in place of constructing `NetlistCompiler`. Keep that body's mapping when calling `body.to_project(...)`. Replace `add_model`, `add_options`, `add_subcircuit` and `RawDirective` with `add_directive(text)` for raw blocks.
+- Use `graph.simulate(".OP")`, or a `.TRAN`, `.AC` or `.DC` statement, in place of the separate methods. `.NOISE` works in the same way. Replace `inplace=True` with `networkx.set_node_attributes(graph.G, result.node_voltages(row=0), "solved_voltage")`. `node_voltages` returns absolute voltages by node key, and complex values for AC and noise.
+- Use `graph.compile_body()` in place of constructing `NetlistCompiler`. Continue with `body.to_project(...)`. Replace `add_model`, `add_options`, `add_subcircuit` and `RawDirective` with `add_directive(text)` for raw blocks.
 - Native strings use SPICE names. For graph keys, use `print_vars=lambda n: [f"V({n['out']})"]` and `directives=[lambda n: MeasureDirective("TRAN", "peak", f"MAX V({n['out']})")]`. The same mapping works in a behavioral equation. A key called `N_1` can refer to a different node from the native token N_1. If translated labels collide, select original columns using the compiled mapping.
 - Add solver options with `graph.add_directive(OptionsDirective("DEVICE", {"GMIN": "1e-8"}))` in place of `solver_params`, or pass them in `directives` of one run. The compiler leaves device GMIN to Xyce unless you specify it. Set an explicit conductance only when that value belongs to your model. Keep the model settings and Xyce version with reproducibility records.
 - A `PrintDirective` supplies its own CSV declaration. It writes `<name>.csv`, so give several prints distinct names. Omit precision for Xyce defaults. `result.outputs[name]` is the table itself, or the text of a text output. Use `read_csv_output(path)` for complete waveform files. Use `parse_measurement_records(path.read_text())` in place of `read_measurements`. A reported FAILED value retains its text and has no numeric value.
 
 ## Circuit identity and initial conditions
 
-Use node attributes such as `is_device` and `is_hidden` to inspect internal NetworkX nodes. Internal keys are opaque. A BJT and a MOSFET can share a suffix because their native instance names differ. Keep one reference node. `graph.validate_connectivity()` checks the visible graph on request. Compilation allows internally grounded subcircuits and connections added by native statements. Electrical solvability depends on the complete model.
+A device is a node of `graph.G` with the attribute `is_device`. Its key is opaque. A BJT and a MOSFET can share a suffix because their native instance names differ. Keep one reference node. `graph.validate_connectivity()` checks the visible graph on request. Compilation allows internally grounded subcircuits and connections added by native statements. Electrical solvability depends on the complete model.
 
 A capacitor midpoint can be structurally connected and still have no DC path. For a prescribed initial charge, supply the circuit's initial conditions and the appropriate transient command. An operating-point voltage alone does not establish that charge. Check solver diagnostics and print the control variables needed to verify each trajectory.
 
@@ -33,7 +33,7 @@ Raw projects preserve the supplied text, including decks ending at EOF. Xyce det
 
 - Parameter scope follows the assembled deck. You can open a subcircuit, add a `ParameterDirective`, close the subcircuit and use the same name at top level. Xyce decides about repeated names. It takes the first `.PARAM` or `.OPTIONS` value and the last `.MEASURE`, and reports options and measurements in its log.
 - Use one unquoted Xyce filename token for the name of a `PrintDirective`. Put output controls in the directive fields and keep comments out of option values. For native syntax use a raw directive and declare the file separately. A text reader can still refer to a path containing spaces.
-- Renderers should return an expression without editing the circuit. Change the graph between compilations. A snapshot keeps the element values and resolved expressions used for that solve.
+- Renderers should return an expression without editing the circuit. Change the graph between compilations. A result keeps the netlist that was solved.
 - Waveform CSV validation checks structure and numeric types. Values outside the floating-point range can overflow to infinity or underflow to zero. For exact original tokens, retain the file or request a text output.
 
 ## Analysis directives

@@ -35,7 +35,7 @@ def test_nested_differential_and_quoted_headers(tmp_path):
     path = tmp_path / "output.csv"
     path.write_text('TIME,Re(V(A,B)),Im(V(A,B)),"V(X,Y)",V(A),V(A)\n0,1,2,3,4,5\n')
     df = read_csv_output(path)
-    assert list(df) == ["TIME", "Re(V(A,B))", "Im(V(A,B))", "V(X,Y)", "V(A)", "V(A).1"]
+    assert list(df) == ["TIME", "Re(V(A,B))", "Im(V(A,B))", "V(X,Y)", "V(A)", "V(A)"]
     assert list(df.iloc[0]) == [0, 1, 2, 3, 4, 5]
 
 

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from xyce_py import (
@@ -18,27 +20,19 @@ def series(count=3):
 
 
 @pytest.mark.parametrize("count", [1, 2, 4, 10])
-def test_series_expansion_and_repeat_compilation(count):
+def test_series_elements_join_through_nodes_of_their_own(count):
     graph = series(count)
-    first = graph.compile_body()
-    second = graph.compile_body()
-    assert isinstance(first, NetlistBody)
-    hidden = [node for node, data in first.expanded_graph.nodes(data=True) if data.get("is_hidden")]
-    assert len(hidden) == count - 1
-    assert len(set(hidden)) == len(hidden)
-    assert first.lines == second.lines
-    assert list(first.expanded_graph.edges) == list(second.expanded_graph.edges)
-    assert len(first.expanded_graph.edges) == count
-    assert len(graph.G.edges) == 1
-    assert ".END" not in first.lines
-
-
-def test_parallel_hidden_node_names_do_not_collide():
-    graph = series(3)
     graph.add_branch("out", "gnd", [Capacitor("c", "1u"), Resistor("r", 2)])
     body = graph.compile_body()
-    hidden = [node for node, data in body.expanded_graph.nodes(data=True) if data.get("is_hidden")]
-    assert len(hidden) == len(set(hidden)) == 3
+    assert isinstance(body, NetlistBody)
+    chain = [line.split()[1:3] for line in body.lines if re.match(r"R_r\d", line)]
+    assert [end for _, end in chain[:-1]] == [start for start, _ in chain[1:]]
+    assert chain[0][0] == "N_1" and chain[-1][1] == "0"
+    inner = {node for line in body.lines[1:] for node in line.split()[1:3]} - {"N_1", "0"}
+    assert len(inner) == count
+    assert not inner & set(body.user_to_spice_node.values())
+    assert graph.compile_body() == body
+    assert len(graph.G.edges) == 2
 
 
 def test_mapping_keys_preserve_integer_string_and_native_looking_node_names():
@@ -46,12 +40,9 @@ def test_mapping_keys_preserve_integer_string_and_native_looking_node_names():
     for i, node in enumerate([1, "1", "N_1"]):
         graph.add_branch(node, "gnd", [Resistor(f"extra{i}", 1)])
     body = graph.compile_body()
-    assert len(set(body.user_to_spice_node.values())) == 5
-    assert body.user_to_spice_node[1] != body.user_to_spice_node["1"]
-    for node, native in body.user_to_spice_node.items():
-        assert body.spice_to_user_node[native] == node
-    with pytest.raises(TypeError):
-        body.user_to_spice_node["out"] = "other"
+    assert list(body.user_to_spice_node) == ["gnd", "out", 1, "1", "N_1"]
+    assert list(body.user_to_spice_node.values()) == ["0", "N_1", "N_2", "N_3", "N_4"]
+    assert body.to_project([".OP"]).node_names == {v: k for k, v in body.user_to_spice_node.items()}
 
 
 def test_elements_devices_and_raw_templates_share_the_mapping():
@@ -70,20 +61,6 @@ def test_elements_devices_and_raw_templates_share_the_mapping():
     assert "Q_q N_2 N_1 0 QMOD" in body.lines
     assert "X_x N_1 N_2 AMP" in body.lines
     assert set(body.user_to_spice_node) == {"vin", "out", "gnd"}
-    assert len([1 for _, _, data in body.expanded_graph.edges(data=True) if data.get("is_device_link")]) == 5
-
-
-def test_body_snapshot_owns_nested_metadata_and_elements():
-    graph = series(2)
-    graph.G.graph["nested"] = {"values": [1]}
-    graph.G.nodes["out"]["nested"] = [2]
-    body = graph.compile_body()
-    graph.G.graph["nested"]["values"].append(3)
-    graph.G.nodes["out"]["nested"].append(4)
-    graph.G.edges["out", "gnd", 0]["elements"][0].value = 99
-    assert body.original_graph.graph["nested"]["values"] == [1]
-    assert body.original_graph.nodes["out"]["nested"] == [2]
-    assert body.original_graph.edges["out", "gnd", 0]["elements"][0].value == 1
 
 
 def test_project_appends_directives_in_order_and_collects_their_outputs():

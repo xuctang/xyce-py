@@ -48,7 +48,7 @@ g.add_branch("in", "out", [Resistor("r1", 1000)])
 g.add_branch("out", "gnd", [Resistor("r2", 1000)])
 result = g.simulate(".OP")
 print(result.translated_waveforms())
-assert result.solved_graph(row=0).nodes["out"]["solved_voltage"] == 5
+assert result.node_voltages() == {"in": 10, "out": 5}
 ```
 
 ## Transient response
@@ -72,15 +72,17 @@ print(result.measurements()["PEAK"].value)
 
 Use `precision` for waveform digits and `MEASDGT` for measurement digits. Omitting either keeps the corresponding Xyce default. Neither setting controls the integration step. Fast edges may round to the same printed time, and a native step can restart the time axis. Keep all samples in order.
 
-Use TIME for physical time. A row index selects a sample on Xyce's adaptive grid.
+Results use the node keys of your circuit. `translated_waveforms()` puts them in the column labels, and `node_voltages(row=-1)` returns the voltages of one row. `result.waveforms` keeps the labels of Xyce, and `result.project.netlist` is the solved text. Use TIME for physical time, because rows follow Xyce's adaptive grid.
+
+## Other analyses and steps
+
+`simulate` takes a `.OP`, `.TRAN`, `.AC`, `.DC` or `.NOISE` statement. For any other analysis use `g.compile_body().to_project([...])` with native text. Its `run` and `sweep` return the same kind of result. `add_directive` adds to the circuit, and `directives` belongs to one run.
+
+With several steps, select one by its number, for example `result.measurements(step=2)`. A continuous measurement such as `TRAN_CONT` named `Edge` has a report of its own, and `result.outputs["edge"][0]` lists all its crossings in file order.
 
 ## Files and failures
 
 A run uses a private temporary directory and removes it after loading the declared outputs. Pass `run_dir="runs/a"` to keep every file. The directory must be new or empty, so files of two runs never mix. A failed run keeps its files in either case. Inspect `XyceRunError.run_dir`, `stdout` and `stderr`.
-
-`simulate` takes a `.OP`, `.TRAN`, `.AC`, `.DC` or `.NOISE` statement. For any other analysis use `g.compile_body().to_project([...])` with native text. `add_directive` adds to the circuit, and `directives` belongs to one run.
-
-With several steps, select one by its number, for example `result.measurements(step=2)`. A continuous measurement such as `TRAN_CONT` named `Edge` has a report of its own, and `result.outputs["edge"][0]` lists all its crossings in file order.
 
 ## Existing files and advanced analyses
 

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Generator, Iterable, Mapping
+from collections.abc import Generator, Hashable, Iterable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from copy import deepcopy
 from dataclasses import dataclass, field
@@ -18,6 +18,7 @@ from .directives import DirectiveValue, OutputSpec, ParameterDirective
 from .engine import XyceProcessResult, XyceRunError, _resolve_xyce_executable, run_xyce, validate_timeout
 from .measurements import MeasurementResult, parse_measurement_records
 from .outputs import read_csv_output
+from ._solutions import node_voltages, translated_labels
 
 _DECK = "circuit.cir"
 
@@ -87,6 +88,22 @@ class XyceProjectResult:
         """The output named ``waveforms``, which is the default of PrintDirective."""
         return self.outputs["waveforms"]
 
+    def translated_waveforms(self, name: str = "waveforms") -> pd.DataFrame:
+        """Copy a table with the node keys of the circuit in its voltage labels.
+
+        Two nodes whose keys have the same text, such as 1 and "1", raise an error.
+        """
+        frame = self.outputs[name].copy()
+        frame.columns = translated_labels(frame.columns, self.project.node_names)
+        return frame
+
+    def node_voltages(self, row: int = 0, name: str = "waveforms") -> dict[Hashable, Any]:
+        """Return the voltage of each printed node in one row, by the node keys of the circuit.
+
+        AC and noise voltages are complex. ``networkx.set_node_attributes`` puts them on a graph.
+        """
+        return node_voltages(self.outputs[name], self.project.node_names, row)
+
     def measurements(self, name: str = "measurements", *, step: int | None = None) -> dict[str, MeasurementResult]:
         """Return the measurements of one report by name.
 
@@ -140,10 +157,13 @@ class XyceProject:
     """A native netlist and the files to load after a successful run.
 
     Xyce parses the supplied text as written, including decks ending at EOF.
+    ``node_names`` maps SPICE names to the node keys used in results. A compiled circuit
+    supplies it.
     """
 
     netlist: str
     outputs: tuple[OutputSpec, ...] = ()
+    node_names: Mapping[str, Hashable] = field(default_factory=dict, repr=False)
 
     def __post_init__(self) -> None:
         validate_non_empty_string(self.netlist, "netlist")

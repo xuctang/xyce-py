@@ -1,34 +1,14 @@
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Mapping
 from fractions import Fraction
 from math import isfinite
 import re
-from typing import Generic, TypeVar
+from typing import TypeVar
 
 from pandas.api.types import is_float, is_integer
 
-K = TypeVar("K")
 V = TypeVar("V")
-
-
-class FrozenMapping(Mapping[K, V], Generic[K, V]):
-    """An owned, read-only mapping that supports pickle round trips."""
-
-    def __init__(self, values: Mapping[K, V]) -> None:
-        self.__values = dict(values)
-
-    def __getitem__(self, key: K) -> V:
-        return self.__values[key]
-
-    def __iter__(self) -> Iterator[K]:
-        return iter(self.__values)
-
-    def __len__(self) -> int:
-        return len(self.__values)
-
-    def copy(self) -> dict[K, V]:
-        return self.__values.copy()
 
 
 def validate_non_empty_string(value: object, field_name: str) -> str:

@@ -42,9 +42,9 @@ Base for a two-terminal branch element.
 
 Build a circuit topology, compile it, and run it through XyceProject.
 
-Raw strings use native SPICE identifiers. A renderer receives the compilation's
-read-only mapping from user node keys to SPICE identifiers. Renderers must
-not modify graph topology during compilation.
+Raw strings use native SPICE identifiers. A function in place of a string receives
+the mapping from user node keys to SPICE identifiers. It must not change the circuit.
+``G`` is the topology as a NetworkX graph. Elements stay live until compilation.
 
 - `CircuitGraph.add_branch(node_a, node_b, elements)`
   Own the sequence and keep its elements live until compilation.
@@ -146,7 +146,7 @@ Base for a device with ordered terminals.
 
 `NetlistBody`
 
-The text of a compiled circuit, the outputs its directives declare and its node names.
+The text of a compiled circuit, the outputs its directives declare and the name of each node.
 
 Obtain it from CircuitGraph.compile_body().
 
@@ -160,7 +160,7 @@ Obtain it from CircuitGraph.compile_body().
 
 `OptionsDirective(package, values)`
 
-An immutable, case-insensitive Xyce option package.
+The options of one Xyce package.
 
 - `OptionsDirective.to_spice()`
 
@@ -221,28 +221,6 @@ Resistance in ohms or a native expression, with optional instance parameters.
 
 - `Resistor.to_spice(node_pos, node_neg)`
 
-### `SolveResult`
-
-`SolveResult(original_graph, expanded_graph, netlist, spice_to_user_node, project_result)`
-
-A graph compilation snapshot and its completed project result.
-
-Native waveform columns are authoritative. Use translated_waveforms() for
-readable labels and solved_graph(row) to project one sampled solution.
-
-- `SolveResult.elapsed_sec`
-- `SolveResult.measurements(name='measurements', *, step=None)`
-  Return the measurements of one report by name.
-- `SolveResult.outputs`
-- `SolveResult.run_dir`
-- `SolveResult.solved_graph(row=0)`
-  Copy the original graph and attach sampled single-node voltages.
-- `SolveResult.stderr`
-- `SolveResult.stdout`
-- `SolveResult.translated_waveforms()`
-  Copy waveforms with mapped voltage labels, rejecting ambiguous labels.
-- `SolveResult.waveforms`
-
 ### `Subcircuit`
 
 `Subcircuit(name, model_name, terminals, *, parameters=None)`
@@ -283,11 +261,13 @@ Evidence from a completed process, including nonzero normal exits.
 
 ### `XyceProject`
 
-`XyceProject(netlist, outputs=())`
+`XyceProject(netlist, outputs=(), node_names=<factory>)`
 
 A native netlist and the files to load after a successful run.
 
 Xyce parses the supplied text as written, including decks ending at EOF.
+``node_names`` maps SPICE names to the node keys used in results. A compiled circuit
+supplies it.
 
 - `XyceProject.run(*, run_dir=None, xyce_path=None, timeout=None)`
   Run the netlist as circuit.cir in its own directory and load the declared outputs.
@@ -327,8 +307,16 @@ the swept project without the values of the point.
 
   A run with several steps needs the step number. Use ``outputs[name][step]`` for the
   records in file order, which also hold repeated events of a continuous measurement.
+- `XyceProjectResult.node_voltages(row=0, name='waveforms')`
+  Return the voltage of each printed node in one row, by the node keys of the circuit.
+
+  AC and noise voltages are complex. ``networkx.set_node_attributes`` puts them on a graph.
 - `XyceProjectResult.stderr`
 - `XyceProjectResult.stdout`
+- `XyceProjectResult.translated_waveforms(name='waveforms')`
+  Copy a table with the node keys of the circuit in its voltage labels.
+
+  Two nodes whose keys have the same text, such as 1 and "1", raise an error.
 - `XyceProjectResult.waveforms`
   The output named ``waveforms``, which is the default of PrintDirective.
 

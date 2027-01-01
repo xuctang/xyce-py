@@ -91,7 +91,7 @@ def test_simulate_op_raw_two_terminal_template_real_xyce():
 
     result = circuit.simulate(".OP")
 
-    assert "R_r1 N_1 N_2 {RLOAD}" in result.netlist
+    assert "R_r1 N_1 N_2 {RLOAD}" in result.project.netlist
     assert result.translated_waveforms().iloc[0]["V(vout)"] == pytest.approx(5.0, abs=1e-2)
 
 
@@ -105,8 +105,8 @@ def test_simulate_op_solver_options_are_emitted_and_accepted_by_real_xyce():
 
     result = circuit.simulate(".OP")
 
-    assert ".OPTIONS NONLIN RELTOL=1e-4" in result.netlist
-    assert "GMIN" not in result.netlist
+    assert ".OPTIONS NONLIN RELTOL=1e-4" in result.project.netlist
+    assert "GMIN" not in result.project.netlist
     translated = result.translated_waveforms()
     assert len(result.waveforms) == 1
     assert translated.iloc[0]["V(vin)"] == pytest.approx(10.0, abs=1e-4)
@@ -135,4 +135,4 @@ def test_reverse_diode_matches_raw_xyce_with_identical_solver_options(gmin):
     assert result.waveforms.iloc[0]["I(V_BIAS)"] == pytest.approx(
         raw.outputs["current"].iloc[0]["I(V_BIAS)"], rel=1e-7, abs=0,
     )
-    assert result.netlist.count("GMIN=") == (0 if gmin is None else 1)
+    assert result.project.netlist.count("GMIN=") == (0 if gmin is None else 1)

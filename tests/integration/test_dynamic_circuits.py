@@ -70,11 +70,8 @@ def test_mutating_source_does_not_change_history():
     first = graph.simulate(".OP", print_vars=lambda n: [f"V({n['a']})"])
     source.dc_value = 8
     second = graph.simulate(".OP", print_vars=lambda n: [f"V({n['b']})"])
-    old = pickle.loads(pickle.dumps(first)).solved_graph()
-    assert old["a"]["g"][0]["elements"][0].dc_value == 2
-    assert old.nodes["a"]["solved_voltage"] == 2
-    assert "solved_voltage" not in second.solved_graph().nodes["a"]
-    assert second.solved_graph().nodes["b"]["solved_voltage"] == 4
+    assert pickle.loads(pickle.dumps(first)).node_voltages() == {"a": 2}
+    assert second.node_voltages() == {"b": 4}
 
 
 def test_step_preserves_each_measurement_and_time_restart():
@@ -109,7 +106,7 @@ def test_graph_measurement_files(command, analysis, variable, expected):
     graph.add_branch("a", "g", [Resistor("load", 1000)])
     result = graph.simulate(command, directives=[
         lambda nodes: MeasureDirective(analysis, "peak", f"MAX {variable}({nodes['a']})")])
-    assert result.netlist.count(".MEASURE") == 1
+    assert result.project.netlist.count(".MEASURE") == 1
     peak = result.measurements()["PEAK"]
     if expected is None:
         assert peak.value is None and peak.value_text == "FAILED"
@@ -173,9 +170,9 @@ def test_internal_ground_of_single_terminal_subcircuit():
     graph.add_directive(ParameterDirective("gain", 3))
     graph.add_branch("ref", "g", [VoltageSource("ref", "{gain}")])
     graph.add_device(Subcircuit("u", "SRC", 1), ["out"])
-    nodes = graph.simulate(".OP").solved_graph().nodes
-    assert nodes["out"]["solved_voltage"] == 2
-    assert nodes["ref"]["solved_voltage"] == 3
+    nodes = graph.simulate(".OP").node_voltages()
+    assert nodes["out"] == 2
+    assert nodes["ref"] == 3
 
 
 @pytest.mark.parametrize("initial", [0.2, 0.8])
@@ -230,7 +227,7 @@ def test_continuous_events_keep_repeated_names():
     graph.add_node("g", True)
     graph.add_branch("a", "g", [VoltageSource("src", 0, transient="PULSE(0 1 1u 1n 1n 1u 2u)")])
     graph.add_branch("a", "g", [Resistor("r", 10)])
-    assert graph.simulate(".OP").solved_graph().nodes["a"]["solved_voltage"] == pytest.approx(0)
+    assert graph.simulate(".OP").node_voltages()["a"] == pytest.approx(0)
     result = graph.simulate(".TRAN 1u 6u", directives=[
         MeasureDirective("TRAN_CONT", "Count", "WHEN V(N_1)=0.5"),
         lambda n: MeasureDirective("TRAN", "peak", f"MAX V({n['a']})"),

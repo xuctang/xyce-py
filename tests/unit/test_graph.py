@@ -67,7 +67,7 @@ def test_self_ground_and_parallel_branches_are_supported():
     graph.add_branch("out", "gnd", [Resistor("a", 1), Resistor("b", 2)])
     graph.add_branch("out", "gnd", [Resistor("c", 3)])
     assert len(graph.G.edges) == 4
-    assert len(graph.compile_body().expanded_graph.edges) == 5
+    assert len(graph.compile_body().lines) == 6
 
 
 @pytest.mark.parametrize("nodes", [[], ["c", "b"], ["c", "b", "gnd", "extra"], "abc"])
@@ -133,7 +133,7 @@ def test_disconnected_graph_can_be_completed_with_native_elements():
     assert "V1 N_1 0 2\nR2 N_2 0 1k" in graph.compile_body().lines
 
 
-def test_device_and_hidden_keys_are_separate_from_user_strings():
+def test_device_keys_are_separate_from_user_strings():
     graph = CircuitGraph()
     graph.add_node("gnd", is_ground=True)
     graph.add_branch("_DEV_amp", "gnd", [Resistor("a", 1), Resistor("b", 2)])
@@ -143,9 +143,9 @@ def test_device_and_hidden_keys_are_separate_from_user_strings():
     body = graph.compile_body()
     assert body.lines[-2:] == ("Q_amp N_1 0 0 QMOD", "M_amp N_1 0 0 0 MMOD")
     assert set(body.user_to_spice_node) == {"gnd", "_DEV_amp", "_INT_N_1_0_0_step1"}
-    internal = set(body.expanded_graph) - set(body.user_to_spice_node)
-    assert len(internal) == 3
-    assert set(pickle.loads(pickle.dumps(body)).expanded_graph) == set(body.expanded_graph)
+    assert pickle.loads(pickle.dumps(body)) == body
+    internal = set(graph.G) - set(body.user_to_spice_node)
+    assert len(internal) == 2
     for key in internal:
         with pytest.raises(ValueError):
             graph.add_node(key)
