@@ -40,6 +40,43 @@ def test_devices_emit_terminals_in_order(device, nodes, expected):
     assert device.to_spice(nodes) == expected
 
 
+@pytest.mark.parametrize("element", [
+    Resistor("r1", 1), VoltageSource("v1", 1), Diode("d1", "DMOD"), BehavioralSource("b1", "V(in)", "I"),
+    RawTwoTerminalElement("raw", "R_$name $node_pos $node_neg 1k"),
+])
+@pytest.mark.parametrize("bad_node", [None, 1, True, "", " \t "])
+def test_branch_elements_reject_invalid_node_names(element, bad_node):
+    for nodes in ((bad_node, "0"), ("n1", bad_node)):
+        with pytest.raises((TypeError, ValueError), match="node"):
+            element.to_spice(*nodes)
+
+
+@pytest.mark.parametrize(("device", "count"), [
+    (BJT("q1", "QMOD"), 3), (MOSFET("m1", "NMOS"), 4), (Subcircuit("u1", "AMP", 2), 2),
+    (RawNTerminalDevice("raw", "MODEL", 2, "X_$name $n0 $n1 $model_name"), 2),
+])
+def test_devices_reject_a_wrong_number_of_nodes_and_invalid_names(device, count):
+    nodes = [f"n{index}" for index in range(count)]
+    device.to_spice(iter(nodes))
+    for bad in (nodes[1:], [*nodes, "extra"], ["", *nodes[1:]], [3, *nodes[1:]], "abcd"[:count]):
+        with pytest.raises((TypeError, ValueError), match="node"):
+            device.to_spice(bad)
+
+
+def test_subclasses_may_use_their_nodes_in_any_way():
+    class Darlington(BJT):
+        def to_spice(self, mapped_nodes):
+            collector, base, emitter = mapped_nodes
+            return f"X_{self.name} {base} {collector} {emitter} PAIR"
+
+    class Shunt(Resistor):
+        def to_spice(self, node_pos, node_neg):
+            return super().to_spice(node_pos.lower(), {"0": "gnd"}[node_neg])
+
+    assert Darlington("q", "QMOD").to_spice(["c", "b", "e"]) == "X_q b c e PAIR"
+    assert Shunt("r", 1).to_spice("N", "0") == "R_r n gnd 1"
+
+
 @pytest.mark.parametrize(("parameters", "error"), [
     ({"1W": 1}, ValueError), ({"W L": 1}, ValueError), ({"W": ""}, ValueError), ({"W": None}, TypeError), ({1: 1}, TypeError),
 ])

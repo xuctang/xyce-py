@@ -7,7 +7,7 @@ from numbers import Real
 import string
 from typing import ClassVar, Union
 
-from ._spice import format_assignments, format_spice_value, validate_non_empty_string
+from ._spice import format_assignments, format_spice_value, owned_items, validate_non_empty_string
 
 
 ValueLike = Union[str, int, float, Real]
@@ -16,6 +16,13 @@ NodeRenderer = Callable[[Mapping[Hashable, str]], str]
 
 def _instance_parameters(parameters: Mapping[str, ValueLike] | None, prefix: str = " ") -> str:
     return prefix + format_assignments(parameters, "parameters") if parameters else ""
+
+
+def _node_names(nodes: Iterable[str], count: int) -> tuple[str, ...]:
+    names = owned_items(nodes, "nodes")
+    if len(names) != count:
+        raise ValueError(f"nodes must contain exactly {count} node names.")
+    return tuple(validate_non_empty_string(name, "node name") for name in names)
 
 
 def _validate_terminals(terminals: object) -> None:
@@ -76,18 +83,30 @@ class NTerminalDevice(ABC):
 
 
 @dataclass
-class _Passive(CircuitElement):
+class _NativeElement(CircuitElement):
+    """An element whose line is its letter and name, its nodes, and its arguments."""
     _letter: ClassVar[str]
-    value: ValueLike
-    parameters: Mapping[str, ValueLike] | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        self.to_spice("", "")
+        self._arguments()
+
+    @abstractmethod
+    def _arguments(self) -> str:
+        """Return the checked text that follows the nodes."""
 
     def to_spice(self, node_pos: str, node_neg: str) -> str:
-        value = format_spice_value(self.value, "value")
-        return f"{self._letter}_{self.name} {node_pos} {node_neg} {value}{_instance_parameters(self.parameters)}"
+        nodes = " ".join(_node_names((node_pos, node_neg), 2))
+        return f"{self._letter}_{self.name} {nodes} {self._arguments()}"
+
+
+@dataclass
+class _Passive(_NativeElement):
+    value: ValueLike
+    parameters: Mapping[str, ValueLike] | None = field(default=None, kw_only=True)
+
+    def _arguments(self) -> str:
+        return format_spice_value(self.value, "value") + _instance_parameters(self.parameters)
 
 
 @dataclass
@@ -109,23 +128,18 @@ class Inductor(_Passive):
 
 
 @dataclass
-class _IndependentSource(CircuitElement):
-    _letter: ClassVar[str]
+class _IndependentSource(_NativeElement):
     dc_value: ValueLike
     ac: ValueLike | None = field(default=None, kw_only=True)
     transient: str | None = field(default=None, kw_only=True)
 
-    def __post_init__(self) -> None:
-        super().__post_init__()
-        self.to_spice("", "")
-
-    def to_spice(self, node_pos: str, node_neg: str) -> str:
-        line = f"{self._letter}_{self.name} {node_pos} {node_neg} DC {format_spice_value(self.dc_value, 'dc_value')}"
+    def _arguments(self) -> str:
+        text = f"DC {format_spice_value(self.dc_value, 'dc_value')}"
         if self.ac is not None:
-            line += f" AC {format_spice_value(self.ac, 'ac')}"
+            text += f" AC {format_spice_value(self.ac, 'ac')}"
         if self.transient is not None:
-            line += f" {validate_non_empty_string(self.transient, 'transient')}"
-        return line
+            text += f" {validate_non_empty_string(self.transient, 'transient')}"
+        return text
 
 
 @dataclass
@@ -145,18 +159,14 @@ class CurrentSource(_IndependentSource):
 
 
 @dataclass
-class Diode(CircuitElement):
+class Diode(_NativeElement):
     """Diode referring to a named model, with optional instance parameters."""
+    _letter = "D"
     model_name: str
     parameters: Mapping[str, ValueLike] | None = field(default=None, kw_only=True)
 
-    def __post_init__(self) -> None:
-        super().__post_init__()
-        validate_non_empty_string(self.model_name, "model_name")
-        self.to_spice("", "")
-
-    def to_spice(self, node_pos: str, node_neg: str) -> str:
-        return f"D_{self.name} {node_pos} {node_neg} {self.model_name}{_instance_parameters(self.parameters)}"
+    def _arguments(self) -> str:
+        return validate_non_empty_string(self.model_name, "model_name") + _instance_parameters(self.parameters)
 
 
 @dataclass
@@ -175,7 +185,8 @@ class BehavioralSource(CircuitElement):
     def to_spice(self, node_pos: str, node_neg: str) -> str:
         if callable(self.equation):
             raise TypeError("A graph equation renderer must be compiled through CircuitGraph.")
-        return f"B_{self.name} {node_pos} {node_neg} {self.source_type}={{{self.equation}}}"
+        nodes = " ".join(_node_names((node_pos, node_neg), 2))
+        return f"B_{self.name} {nodes} {self.source_type}={{{self.equation}}}"
 
 
 @dataclass
@@ -188,6 +199,7 @@ class RawTwoTerminalElement(CircuitElement):
         _validate_template(self.template, ("node_pos", "node_neg"), {"name"})
 
     def to_spice(self, node_pos: str, node_neg: str) -> str:
+        node_pos, node_neg = _node_names((node_pos, node_neg), 2)
         return string.Template(self.template).substitute(
             name=self.name, node_pos=node_pos, node_neg=node_neg,
         )
@@ -201,15 +213,18 @@ class _ModelDevice(NTerminalDevice):
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        self.to_spice(())
+        self._arguments()
 
     @property
     def _instance_name(self) -> str:
         return f"{self._letter}_{self.name}"
 
+    def _arguments(self) -> str:
+        return self.model_name + _instance_parameters(self.parameters, self._parameter_prefix)
+
     def to_spice(self, mapped_nodes: Iterable[str]) -> str:
-        parameters = _instance_parameters(self.parameters, self._parameter_prefix)
-        return f"{self._instance_name} {' '.join(mapped_nodes)} {self.model_name}{parameters}"
+        nodes = " ".join(_node_names(mapped_nodes, self.expected_terminals))
+        return f"{self._instance_name} {nodes} {self._arguments()}"
 
 
 @dataclass
@@ -269,7 +284,8 @@ class RawNTerminalDevice(NTerminalDevice):
         return self.terminals
 
     def to_spice(self, mapped_nodes: Iterable[str]) -> str:
+        nodes = _node_names(mapped_nodes, self.expected_terminals)
         return string.Template(self.template).substitute(
-            {f"n{index}": node for index, node in enumerate(mapped_nodes)},
+            {f"n{index}": node for index, node in enumerate(nodes)},
             name=self.name, model_name=self.model_name,
         )
