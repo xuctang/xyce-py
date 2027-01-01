@@ -71,7 +71,11 @@ def _measurement_results(records: Iterable[_native.Measurement]) -> tuple[Measur
 
 
 def parse_measurement_records(measurement_text: str) -> tuple[MeasurementResult, ...]:
-    """Return every measurement in file order, including repeated events and FAILED."""
+    """Return every measurement in file order, including repeated events and FAILED.
+
+    An incomplete entry raises ValueError. The text may end without a line end, which the
+    report files of a run may not.
+    """
     return _measurement_results(_native.parse_measurement_records(measurement_text))
 
 

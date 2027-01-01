@@ -152,7 +152,8 @@ class MeasureDirective:
 
     The analysis is TRAN, AC, DC, NOISE or FFT. All their measurements form the output
     ``measurements``. A continuous mode such as TRAN_CONT records every event in a report
-    of its own, and the output has the lowercase name of the measurement.
+    of its own, and the output has the lowercase name of the measurement. With PRINT=NONE or
+    PRINT=STDOUT Xyce leaves the report empty. Use native text for such a measurement.
     """
 
     analysis: str

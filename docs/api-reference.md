@@ -118,7 +118,8 @@ A measurement and the report that Xyce writes for its analysis.
 
 The analysis is TRAN, AC, DC, NOISE or FFT. All their measurements form the output
 ``measurements``. A continuous mode such as TRAN_CONT records every event in a report
-of its own, and the output has the lowercase name of the measurement.
+of its own, and the output has the lowercase name of the measurement. With PRINT=NONE or
+PRINT=STDOUT Xyce leaves the report empty. Use native text for such a measurement.
 
 - `MeasureDirective.output_spec()`
   Return the report that holds this measurement.
@@ -363,6 +364,9 @@ Find Xyce on PATH, then the newest known installation.
 `parse_measurement_records(measurement_text)`
 
 Return every measurement in file order, including repeated events and FAILED.
+
+An incomplete entry raises ValueError. The text may end without a line end, which the
+report files of a run may not.
 
 ### `read_csv_output`
 

@@ -89,7 +89,9 @@ impl OutputSpec {
         let output = match self.kind {
             OutputKind::Waveforms => Waveforms::read(&path).map(Output::Waveforms),
             OutputKind::Text => read_text(&path).map(Output::Text),
-            OutputKind::Measurements => read_reports(&path).map(Output::Measurements),
+            OutputKind::Measurements => {
+                read_reports(&path, self.required).map(Output::Measurements)
+            }
         };
         match output {
             Err(OutputError::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
@@ -192,11 +194,33 @@ fn read_text(path: &Path) -> Result<String, OutputError> {
     })
 }
 
-fn read_reports(path: &Path) -> Result<BTreeMap<u64, Vec<Measurement>>, OutputError> {
+/// The reports of every step, each up to its last line end.
+///
+/// A measurement with `PRINT=NONE` leaves an empty report, which is no result for
+/// a caller who requires one.
+fn read_reports(
+    path: &Path,
+    required: bool,
+) -> Result<BTreeMap<u64, Vec<Measurement>>, OutputError> {
     let mut reports = BTreeMap::new();
     for (step, path) in report_files(path)? {
-        let entries = parse_measurements(&read_text(&path)?)
-            .map_err(|source| OutputError::Malformed { path, source })?;
+        let report = read_text(&path)?;
+        let incomplete = |reason: &str| Malformed {
+            line: report.lines().count(),
+            reason: reason.into(),
+        };
+        let entries = if report.is_empty() || report.ends_with('\n') {
+            parse_measurements(&report)
+        } else {
+            Err(incomplete("the line is cut off"))
+        };
+        let entries = match entries {
+            Ok(entries) if required && entries.is_empty() => {
+                Err(incomplete("the report holds no measurement"))
+            }
+            entries => entries,
+        };
+        let entries = entries.map_err(|source| OutputError::Malformed { path, source })?;
         reports.insert(step, entries);
     }
     Ok(reports)

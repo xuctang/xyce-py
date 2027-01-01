@@ -215,7 +215,7 @@ fn label(field: &str) -> Result<String, &'static str> {
 }
 
 /// A decimal number, padded or quoted, or one of C's markers as printed.
-fn number(field: &str) -> Option<f64> {
+pub(crate) fn number(field: &str) -> Option<f64> {
     let field = match field.strip_prefix('"') {
         Some(quoted) => quoted.strip_suffix('"')?,
         None => field,
