@@ -124,9 +124,9 @@ def test_parameter_validation_keeps_subcircuit_and_global_scopes_separate():
     graph.add_directive("R1 in out {gain}\n.ENDS")
     body = graph.compile_body()
     graph.add_parameter("GAIN", 4)
-    with pytest.raises(ValueError, match="GAIN"):
+    with pytest.raises(ValueError, match="Duplicate"):
         graph.compile_body()
-    with pytest.raises(ValueError, match="GAIN"):
+    with pytest.raises(ValueError, match="Duplicate"):
         body.to_project("invalid", [".PARAM Gain=4", ".OP"])
     assert ".PARAM GAIN=3" in body.lines
 
@@ -204,11 +204,11 @@ def test_measurement_names_are_unique_across_managed_declarations_and_tail(graph
     first()
     body = graph.compile_body()
     second()
-    with pytest.raises(ValueError, match="PEAK"):
+    with pytest.raises(ValueError, match="Duplicate"):
         graph.compile_body()
     if not graph_first:
         assert not body.to_project("run", [".TRAN 1u 1m"]).output_specs
-    with pytest.raises(ValueError, match="PEAK"):
+    with pytest.raises(ValueError, match="Duplicate"):
         body.to_project("run", [".TRAN 1u 1m", lambda n: native])
 
 
@@ -222,10 +222,10 @@ def test_measurement_names_are_unique_across_managed_declarations_and_tail(graph
 def test_managed_names_conflict_with_native_and_continuous_in_body_or_tail(other):
     graph = series(1)
     graph.add_measurement("TRAN", "peak", lambda n: "MAX V(2)")
-    with pytest.raises(ValueError, match="PEAK"):
+    with pytest.raises(ValueError, match="Duplicate"):
         graph.compile_project("run", [".TRAN 1u 1m", other])
     graph.add_directive(other)
-    with pytest.raises(ValueError, match="PEAK"):
+    with pytest.raises(ValueError, match="Duplicate"):
         graph.compile_body()
 
 
@@ -272,7 +272,7 @@ def test_multiline_native_templates_share_project_directive_checks(extra):
     graph = series(1)
     template = "R_$name $node_pos $node_neg 10\n" + extra
     graph.add_branch("out", "gnd", [RawTwoTerminalElement("raw", template)])
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=r"END|Duplicate"):
         graph.compile_project("run", [".PARAM DUPLICATE=2", ".OP"])
 
 
@@ -280,5 +280,5 @@ def test_raw_parameter_conflicts_checked_at_composition():
     graph = series(1)
     graph.add_directive(".PARAM A=1,B=2")
     graph.add_parameter("b", 3)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Duplicate"):
         graph.compile_body()

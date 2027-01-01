@@ -43,7 +43,7 @@ def test_direct_execution_decodes_bad_utf8_in_both_streams(tmp_path):
 
 
 def test_timeout_retains_logs_directory_elapsed_and_cause(tmp_path):
-    with pytest.raises(XyceRunError) as caught:
+    with pytest.raises(XyceRunError, match="timed out") as caught:
         run_xyce(["-c", "import time,sys; print('out', flush=True); print('err', file=sys.stderr, flush=True); time.sleep(10)"],
                  xyce_path=sys.executable, cwd=tmp_path, timeout=0.3)
     error = caught.value
@@ -72,7 +72,7 @@ def test_native_launch_errors_propagate(tmp_path):
 
 
 def test_direct_execution_rejects_string_arguments():
-    with pytest.raises(TypeError):
+    with pytest.raises(TypeError, match="sequence"):
         run_xyce("-v", xyce_path=sys.executable)
 
 
@@ -219,5 +219,5 @@ def test_interrupt_stops_descendants(monkeypatch, tmp_path, failure, wait_for_so
 @pytest.mark.parametrize("timeout", [float("nan"), float("inf"), -float("inf")])
 def test_nonfinite_timeout_fails_before_launch(timeout, monkeypatch):
     monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: pytest.fail("unexpected launch"))
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="finite"):
         run_xyce([], xyce_path=sys.executable, timeout=timeout)

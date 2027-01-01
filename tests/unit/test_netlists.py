@@ -102,7 +102,7 @@ def test_existing_managed_files_fail_without_overwriting(monkeypatch, tmp_path, 
 @pytest.mark.parametrize("run_name", [None, "named"])
 def test_invalid_outputs_do_not_leave_new_run_directories(tmp_path, run_name):
     project = XyceProject("bad", NETLIST, (OutputSpec.text("report", "circuit.cir"),))
-    with pytest.raises(ValueError, match=r"circuit\.cir"):
+    with pytest.raises(ValueError, match="overwrite"):
         project.run(xyce_path=sys.executable, base_out_dir=tmp_path, run_name=run_name)
     assert not list(tmp_path.iterdir())
 
@@ -176,7 +176,7 @@ def test_explicit_relative_executable_resolves_before_directory_changes(monkeypa
 
 
 def test_conflicting_run_destinations_fail_before_creating_files(tmp_path):
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="run_name.*target_dir"):
         XyceProject("native", NETLIST).run(
             xyce_path=sys.executable, run_name="nested", target_dir=tmp_path / "exact")
     assert not list(tmp_path.iterdir())
@@ -198,7 +198,7 @@ def test_nested_symlink_cannot_write_outside_target(monkeypatch, tmp_path):
         (target / "nested").symlink_to(outside, target_is_directory=True)
     except OSError:
         pytest.skip("symlinks unavailable")
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="escapes"):
         XyceProject("native", NETLIST, (OutputSpec.csv("waveforms", "nested/out.csv"),)).run(
             xyce_path=sys.executable, target_dir=target)
     assert list(outside.iterdir()) == []
@@ -243,7 +243,7 @@ def test_named_run_rejects_external_alias_before_creating_directories(monkeypatc
         (base / "alias").symlink_to(outside, target_is_directory=True)
     except OSError:
         pytest.skip("symlinks unavailable")
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="escapes"):
         XyceProject("native", NETLIST).run(
             xyce_path=sys.executable, base_out_dir=base, run_name="alias/child")
     assert not calls and not list(outside.iterdir())
@@ -380,7 +380,7 @@ def test_explicit_alias_selection_depends_on_target_volume(
         files["circuit.cir.mt1"] = "PEAK = 2"
     calls = install_solver(monkeypatch, files=files, content=project.netlist_content)
     if not insensitive and name == "measurements":
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="Duplicate"):
             project.run(xyce_path=sys.executable, target_dir=tmp_path)
         assert not calls
         return
@@ -463,10 +463,8 @@ def test_auto_reports_load_before_caller_directory_cleanup(monkeypatch, tmp_path
     if len(indices) == 1:
         assert result.measurements()["PEAK"].value == 2
     else:
-        with pytest.raises(ValueError) as caught:
+        with pytest.raises(ValueError, match=r"measurements\[0\].*measurements\[2\]"):
             result.measurements()
-        for index in indices:
-            assert f"measurements[{index}]" in str(caught.value)
 
 
 def test_print_writer_cannot_overwrite_auto_report(tmp_path, measuring_graph):
@@ -488,7 +486,7 @@ def test_output_parent_aliases_rollback_only_new_directories(tmp_path, monkeypat
     project = XyceProject("native", NETLIST, (
         OutputSpec.text("report", "caller/results.csv"),
         OutputSpec.text("nested", "caller/RESULTS.CSV/sub/data")))
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="parent"):
         project.run(xyce_path=sys.executable, target_dir=tmp_path)
     assert not calls
     assert not list(nested.iterdir())

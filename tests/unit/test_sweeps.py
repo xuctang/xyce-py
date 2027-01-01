@@ -112,7 +112,7 @@ def test_only_visible_top_level_param_conflicts(monkeypatch, definitions, confli
     project = XyceProject("scope", NETLIST.replace("V1", definitions + "\nV1"))
     sweep = XyceParameterSweep(project, [{"R": 1000}])
     if conflict:
-        with pytest.raises(ValueError, match=r"\.PARAM"):
+        with pytest.raises(ValueError, match="already defined"):
             sweep.run()
     else:
         result = sweep.run().run(0)
@@ -193,7 +193,7 @@ def test_one_shot_points_are_consumed_once(monkeypatch):
 
 
 def test_product_requires_at_least_one_axis():
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="non-empty"):
         XyceParameterSweep.from_product(XyceProject("divider", NETLIST), {})
 
 
@@ -211,7 +211,7 @@ def test_parallel_sampling_stays_on_caller_thread_and_owns_each_mapping(monkeypa
 
 
 def test_product_rejects_a_bare_string_axis():
-    with pytest.raises(TypeError):
+    with pytest.raises(TypeError, match="non-string"):
         XyceParameterSweep.from_product(XyceProject("divider", NETLIST), {"R": "10"})
 
 
@@ -232,7 +232,7 @@ def test_sweep_binds_one_project_per_iteration(monkeypatch, workers):
     assert [point.result.name for point in result.runs] == ["first_0000", "first_0001"]
     assert all("A=1" not in point.result.netlist_content for point in result.runs)
     sweep.points = [{"R": 3}]
-    with pytest.raises(ValueError, match=r"\.PARAM"):
+    with pytest.raises(ValueError, match="already defined"):
         sweep.run(max_workers=workers)
 
 

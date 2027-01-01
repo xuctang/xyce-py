@@ -9,7 +9,7 @@ pytestmark = pytest.mark.unit
 
 @pytest.mark.parametrize("file", ["output.csv ", "out.csv;memo", "out file.csv", 'out".csv', "out{a}.csv", "out.csv,other"])
 def test_print_file_must_be_one_lossless_native_token(file):
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="token"):
         PrintDirective("DC", ["V(1)"], file=file)
 
 
@@ -86,7 +86,7 @@ def test_options_directive_rejects_duplicate_names_from_mapping_items():
 
         def items(self):
             return iter([('RELTOL', 1), ('RELTOL', 2)])
-    with pytest.raises(ValueError, match="RELTOL"):
+    with pytest.raises(ValueError, match='Duplicate option name'):
         OptionsDirective('NONLIN', DuplicateOptionMapping())
 
 def test_print_directive_emits_csv_file_print_line():
@@ -129,7 +129,7 @@ def test_circuit_graph_add_parameter_appends_param_directive_before_compiled_ele
 
 def test_circuit_graph_add_parameter_uses_parameter_directive_contract():
     circuit = CircuitGraph(xyce_path='Xyce')
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match='name must be a SPICE identifier'):
         circuit.add_parameter('bad-name', '1k')
 
 
@@ -139,13 +139,13 @@ def test_circuit_graph_add_parameter_uses_parameter_directive_contract():
 ])
 def test_sweep_checks_top_level_assignments_before_launch(assignment):
     project = XyceProject("scan", f"* t\n.PARAM {assignment}\n.END")
-    with pytest.raises(ValueError, match=r"\.PARAM"):
+    with pytest.raises(ValueError, match="top-level"):
         next(XyceParameterSweep(project, [{"b": 8}]).iter_runs(xyce_path="missing-solver"))
 
 
 def test_sweep_requires_a_separate_title_before_inserting_parameters():
     project = XyceProject("title", "* title only")
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="title"):
         next(XyceParameterSweep(project, [{"R": 1}]).iter_runs())
 
 
@@ -193,6 +193,6 @@ def test_continuation_after_element_cannot_extend_a_parameter():
 
 @pytest.mark.parametrize("value", ["1,B=3", "1 b = 3", "{IF(X==1,2,3)},b=4"])
 def test_managed_parameter_cannot_add_another_binding(value):
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="assignment"):
         ParameterDirective("a", value)
     assert ParameterDirective("a", "{IF(X==1,2,3)}").value == "{IF(X==1,2,3)}"

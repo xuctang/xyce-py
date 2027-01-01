@@ -54,12 +54,12 @@ def test_raw_n_terminal_device_substitutes_model_and_ordered_spice_nodes():
 def test_raw_device_requires_exact_unescaped_terminal_placeholder(missing_terminal):
     terminals = [f'$n{index}' for index in range(11)]
     terminals[1] = missing_terminal
-    with pytest.raises(ValueError, match='\\$n1(?!\\d)'):
+    with pytest.raises(ValueError, match='placeholders: \\$n1$'):
         RawNTerminalDevice('sum', 'SUM', 11, 'X_$name ' + ' '.join(terminals) + ' $model_name')
 
 @pytest.mark.parametrize('placeholder', ['$$node_pos', '$${node_pos}'])
 def test_raw_two_terminal_requires_unescaped_placeholders(placeholder):
-    with pytest.raises(ValueError, match='\\$node_pos'):
+    with pytest.raises(ValueError, match='placeholders: \\$node_pos$'):
         RawTwoTerminalElement('r', f'R_$name {placeholder} $node_neg 1k')
 
 def test_raw_device_distinguishes_multi_digit_terminals_and_preserves_escapes():
@@ -201,12 +201,12 @@ def test_behavioral_source_accepts_only_exact_voltage_or_current_source_type(sou
 
 def test_raw_two_terminal_element_reuses_spice_node_validation():
     element = RawTwoTerminalElement('raw', 'R_$name $node_pos $node_neg 1k')
-    with pytest.raises(TypeError):
+    with pytest.raises(TypeError, match='node_pos must be a string'):
         element.to_spice(1, '0')
 
 def test_raw_n_terminal_device_reuses_terminal_arity_validation():
     device = RawNTerminalDevice('raw', 'MODEL', terminals=2, template='X_$name $n0 $n1 $model_name')
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match='exactly 2 node names'):
         device.to_spice(['N_1'])
 
 @pytest.mark.parametrize('terminals', [0, -1, True, '2'])
@@ -239,25 +239,25 @@ def test_translated_waveforms_handles_non_string_and_duplicate_columns():
 @pytest.mark.parametrize('row', [True, '0', 0.0])
 def test_solved_graph_rejects_invalid_row_type(row):
     result = waveform_result(pd.DataFrame({'V(N_1)': [1.0]}), {'N_1': 'vin'})
-    with pytest.raises(TypeError):
+    with pytest.raises(TypeError, match='row must be an integer'):
         result.solved_graph(row=row)
 
 @pytest.mark.parametrize('row', [-1, 1])
 def test_solved_graph_rejects_out_of_range_row(row):
     result = waveform_result(pd.DataFrame({'V(N_1)': [1.0]}), {'N_1': 'vin'})
-    with pytest.raises(IndexError):
+    with pytest.raises(IndexError, match='row is out of range'):
         result.solved_graph(row=row)
 
 def test_solved_graph_rejects_existing_solved_voltage_attribute():
     original_graph = nx.MultiDiGraph()
     original_graph.add_node('vin', solved_voltage=3.0)
     result = waveform_result(pd.DataFrame({'V(N_1)': [1.0]}), {'N_1': 'vin'}, original_graph)
-    with pytest.raises(RuntimeError, match="solved_voltage"):
+    with pytest.raises(RuntimeError, match="Attribute 'solved_voltage' already exists"):
         result.solved_graph()
 
 def test_solve_result_measurements_rejects_non_text_output():
     result = waveform_result(pd.DataFrame({'V(N_1)': [1.0]}), {'N_1': 'vin'})
-    with pytest.raises(TypeError):
+    with pytest.raises(TypeError, match='is not a text output artifact'):
         result.measurements('waveforms')
 
 
@@ -279,7 +279,7 @@ def test_voltage_translation_handles_differential_components_case_and_spaces(col
 
 def test_translation_rejects_integer_string_label_ambiguity():
     result = waveform_result(pd.DataFrame({"V(N_1)": [1], "V(N_2)": [2]}), {"N_1": 1, "N_2": "1"})
-    with pytest.raises(ValueError, match=r"V\(1\)"):
+    with pytest.raises(ValueError, match="Ambiguous.*original waveforms"):
         result.translated_waveforms()
     assert result.waveforms.iloc[0].tolist() == [1, 2]
 
@@ -354,7 +354,7 @@ def test_duplicate_header_identity_survives_column_selection_and_reordering(tmp_
     graph.add_nodes_from(["a", "b"])
     result = waveform_result(frame, {"N_1": "a", "N_2": "b"}, graph)
     assert list(result.translated_waveforms()) == ["V(a)", "V(a).2", "V(N_1).1", "V(b)"]
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Multiple voltage"):
         result.solved_graph()
     selected = frame.iloc[:, [3, 2, 1]]
     result = waveform_result(selected, result.spice_to_user_node, graph)

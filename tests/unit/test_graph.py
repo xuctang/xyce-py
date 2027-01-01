@@ -90,7 +90,7 @@ def test_devices_own_ordered_terminals_and_preserve_repeated_terminals():
     assert graph.G.nodes[key]["ordered_nodes"] == ["gnd", "out", "gnd"]
     assert graph.compile_body().lines[-1] == "Q_q 0 N_1 0 QMOD"
     assert len(list(graph.G.edges(key))) == 3
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="already exists"):
         graph.add_device(BJT("Q", "QMOD"), ["x", "y", "z"])
     assert "x" not in graph.G
 
@@ -158,7 +158,7 @@ def test_invalid_solver_option_shapes_are_rejected(bad_params):
 
 
 def test_duplicate_option_packages_are_case_insensitive():
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Duplicate"):
         CircuitGraph(solver_params={"nonlin": {"RELTOL": 1}, "NONLIN": {"ABSTOL": 2}})
 
 
@@ -168,7 +168,7 @@ def test_measurement_renderer_preserves_native_text_and_validates_names():
     graph.add_branch("out", "gnd", [Resistor("r", 1)])
     with pytest.raises(ValueError):
         graph.add_measurement(".TRAN", "peak", lambda n: "MAX V(1)")
-    with pytest.raises(TypeError):
+    with pytest.raises(TypeError, match="renderer"):
         graph.add_measurement("TRAN", "peak", "MAX V(out)")
     graph.add_measurement("TRAN", "peak", lambda n: f"MAX V({n['out']})")
     assert ".MEASURE TRAN peak MAX V(N_1)" in graph.compile_body().lines

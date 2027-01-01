@@ -74,7 +74,7 @@ R2 2 0 1000
 """, (OutputSpec.csv("v", "out.csv"),))
     original = project.run(xyce_path=xyce_path_or_skip, base_out_dir=tmp_path)
     assert original.output("v").frame.iloc[0, 0] == pytest.approx(1)
-    with pytest.raises(ValueError, match=r"\.PARAM"):
+    with pytest.raises(ValueError, match="top-level"):
         XyceParameterSweep(project, [{"rload": 1000}]).run(
             xyce_path=xyce_path_or_skip, base_out_dir=tmp_path)
     assert list(tmp_path.iterdir()) == [original.run_dir]
