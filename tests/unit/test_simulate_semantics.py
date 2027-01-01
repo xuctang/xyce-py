@@ -111,7 +111,9 @@ def test_invalid_analysis_does_not_launch(graph, command):
     assert not graph.base_out_dir.exists()
 
 
-@pytest.mark.parametrize("variables", [[], (), "V(N_1)", [3], [""]])
+@pytest.mark.parametrize("variables", [
+    [], (), "V(N_1)", [3], [""], lambda n: ["FILTER = 10", f"V({n['out']})"],
+])
 def test_invalid_print_variables_fail_before_launch(graph, variables):
     with pytest.raises((TypeError, ValueError)):
         graph.simulate_op(print_vars=variables)

@@ -13,15 +13,18 @@ def test_print_file_must_be_one_lossless_native_token(file):
         PrintDirective("DC", ["V(1)"], file=file)
 
 
-@pytest.mark.parametrize("variables", [["FILE=safe"], ["V(1)", "FORMAT", "=RAW"], ["PRECISION", "=1"], ["V(1)\n.FILE other"]])
+@pytest.mark.parametrize("variables", [
+    ["FILTER=10", "V(1)"], ["delimiter = TAB"], ["INDEX", "=", "1"],
+    ["FILE=safe"], ["V(1)", "FORMAT", "=RAW"], ["PRECISION", "=1"], ["V(1)\n.FILE other"],
+])
 def test_print_variables_cannot_reassign_managed_controls(variables):
     with pytest.raises(ValueError):
         PrintDirective("DC", variables)
 
 
 def test_managed_tokens_preserve_expression_punctuation():
-    expression = '{IF(V(a)>0, V(a), V(b));0}'
-    assert expression in PrintDirective("TRAN", [expression]).to_spice()
+    for expression in ("{IF(V(a)==0, V(a), V(b));0}", "'a=1'", "{a=1}"):
+        assert expression in PrintDirective("TRAN", [expression]).to_spice()
     for value in ("{IF(1,2,3)}", "'1 ; 2'"):
         assert OptionsDirective("DEVICE", {"GMIN": value}).to_spice().endswith(f"GMIN={value}")
 

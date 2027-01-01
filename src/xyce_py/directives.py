@@ -138,7 +138,7 @@ class PrintDirective:
         )
         variable_text = " ".join(normalized_variables)
         if (variable_text.splitlines() != [variable_text] or ";" in _visible_text(variable_text)
-                or {"FILE", "FORMAT", "PRECISION"}.intersection(_assignment_names(variable_text))):
+                or any(_assignment_names(variable_text))):
             raise ValueError("variables must not change managed PRINT controls or introduce comments.")
         object.__setattr__(self, "variables", normalized_variables)
         file = validate_relative_output_path(file, "file")
