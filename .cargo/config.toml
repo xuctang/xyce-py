@@ -1,0 +1,3 @@
+# The Python module must not link a Python of its own: the import would crash in an interpreter that is not that Python.
+[env]
+PYO3_BUILD_EXTENSION_MODULE = "1"
