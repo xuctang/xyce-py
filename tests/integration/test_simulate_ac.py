@@ -4,8 +4,7 @@ import math
 
 import pytest
 
-from xyce_py.graph import CircuitGraph
-from xyce_py.models import Capacitor, Resistor, VoltageSource
+from xyce_py import Capacitor, CircuitGraph, Resistor, VoltageSource
 
 
 pytestmark = pytest.mark.xyce
@@ -14,7 +13,7 @@ pytestmark = pytest.mark.xyce
 def test_simulate_ac_rc_low_pass_real_xyce(tmp_path, xyce_path_or_skip):
     circuit = CircuitGraph(xyce_path=xyce_path_or_skip, base_out_dir=str(tmp_path))
     circuit.add_node("gnd", is_ground=True)
-    circuit.add_branch("vin", "gnd", [VoltageSource("src", 0.0, "AC 1")])
+    circuit.add_branch("vin", "gnd", [VoltageSource("src", 0.0, ac=1)])
     circuit.add_branch("vin", "vout", [Resistor("r1", 1000)])
     circuit.add_branch("vout", "gnd", [Capacitor("c1", "1u")])
 
@@ -34,7 +33,7 @@ def test_simulate_ac_rc_low_pass_real_xyce(tmp_path, xyce_path_or_skip):
 def test_simulate_ac_returns_frequency_and_requested_voltage_columns(tmp_path, xyce_path_or_skip):
     circuit = CircuitGraph(xyce_path=xyce_path_or_skip, base_out_dir=str(tmp_path))
     circuit.add_node("gnd", is_ground=True)
-    circuit.add_branch("vin", "gnd", [VoltageSource("src", 0.0, "AC 1")])
+    circuit.add_branch("vin", "gnd", [VoltageSource("src", 0.0, ac=1)])
     circuit.add_branch("vin", "vout", [Resistor("r1", 1000)])
     circuit.add_branch("vout", "gnd", [Capacitor("c1", "1u")])
 
@@ -47,7 +46,7 @@ def test_simulate_ac_returns_frequency_and_requested_voltage_columns(tmp_path, x
 def test_ac_cutoff_voltage_has_expected_real_and_imaginary_components(tmp_path, xyce_path_or_skip):
     circuit = CircuitGraph(xyce_path=xyce_path_or_skip, base_out_dir=str(tmp_path))
     circuit.add_node("gnd", is_ground=True)
-    circuit.add_branch("vin", "gnd", [VoltageSource("src", 0, "AC 1")])
+    circuit.add_branch("vin", "gnd", [VoltageSource("src", 0, ac=1)])
     circuit.add_branch("vin", "vout", [Resistor("r", 1000)])
     circuit.add_branch("vout", "gnd", [Capacitor("c", 1e-6)])
     cutoff = str(1 / (2 * math.pi * 1e-3))

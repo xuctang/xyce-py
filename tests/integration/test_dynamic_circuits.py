@@ -7,7 +7,7 @@ import pytest
 
 from xyce_py import (
     CircuitGraph, Resistor, VoltageSource, OutputSpec, XyceProject, MeasureDirective,
-    BehavioralSource, Subcircuit, RawTwoTerminalElement, PrintDirective,
+    BehavioralSource, Capacitor, Subcircuit, PrintDirective,
     read_csv_output, run_xyce, parse_measurement_records,
 )
 
@@ -106,7 +106,7 @@ R2 out 0 2
 def test_graph_measurement_files(tmp_path, xyce_path_or_skip, command, analysis, variable, expected):
     graph = CircuitGraph(xyce_path_or_skip, tmp_path)
     graph.add_node("g", is_ground=True)
-    graph.add_branch("a", "g", [VoltageSource("src", 2, "AC 1")])
+    graph.add_branch("a", "g", [VoltageSource("src", 2, ac=1)])
     graph.add_branch("a", "g", [Resistor("load", 1000)])
     graph.add_measurement(analysis, "peak", lambda nodes: f"MAX {variable}({nodes['a']})")
     result = graph.simulate(command)
@@ -149,7 +149,7 @@ def test_nonlinear_rc_with_graph_renderer(tmp_path, xyce_path_or_skip):
     graph.add_node("g", True)
     graph.add_branch("in", "g", [VoltageSource("s", 1)])
     graph.add_branch("in", "out", [Resistor("r", 1000)])
-    graph.add_branch("out", "g", [RawTwoTerminalElement("c", "C_$name $node_pos $node_neg 1u IC=0")])
+    graph.add_branch("out", "g", [Capacitor("c", "1u", parameters={"IC": 0})])
     graph.add_branch("out", "g", [
         BehavioralSource("b", lambda n: f"1e-3*V({n['out']})*V({n['out']})", "I")
     ])
@@ -232,7 +232,7 @@ def test_included_step_reports_survive_cleanup(tmp_path, xyce_path_or_skip):
 def test_continuous_events_keep_repeated_names(tmp_path, xyce_path_or_skip):
     graph = CircuitGraph(xyce_path_or_skip, tmp_path)
     graph.add_node("g", True)
-    graph.add_branch("a", "g", [VoltageSource("src", 0, "PULSE(0 1 1u 1n 1n 1u 2u)")])
+    graph.add_branch("a", "g", [VoltageSource("src", 0, transient="PULSE(0 1 1u 1n 1n 1u 2u)")])
     graph.add_branch("a", "g", [Resistor("r", 10)])
     graph.add_directive(MeasureDirective("TRAN_CONT", "Count", "WHEN V(N_1)=0.5"))
     graph.add_measurement("TRAN", "peak", lambda n: f"MAX V({n['a']})")
@@ -251,7 +251,7 @@ def test_continuous_events_keep_repeated_names(tmp_path, xyce_path_or_skip):
 def test_graph_stepped_crossings_survive_cleanup(tmp_path, xyce_path_or_skip):
     graph = CircuitGraph(xyce_path_or_skip, tmp_path)
     graph.add_node("g", True)
-    graph.add_branch("a", "g", [VoltageSource("s", 0, "PULSE(0 1 0 1u 1u 1u 5u)")])
+    graph.add_branch("a", "g", [VoltageSource("s", 0, transient="PULSE(0 1 0 1u 1u 1u 5u)")])
     graph.add_branch("a", "g", [Resistor("r", 10)])
     graph.add_directive(".STEP R_r LIST 10 20")
     graph.add_measurement("TR", "peak", lambda n: f"MAX V({n['a']})")
@@ -270,7 +270,7 @@ def test_graph_stepped_crossings_survive_cleanup(tmp_path, xyce_path_or_skip):
 def test_print_precision_keeps_fast_edge_times(tmp_path, xyce_path_or_skip):
     graph = CircuitGraph(xyce_path_or_skip, tmp_path)
     graph.add_node("g", True)
-    graph.add_branch("a", "g", [VoltageSource("s", 0, "PULSE(0 1 1 1n 1n 1 3)")])
+    graph.add_branch("a", "g", [VoltageSource("s", 0, transient="PULSE(0 1 1 1n 1n 1 3)")])
     graph.add_branch("a", "g", [Resistor("r", 1000)])
     graph.add_directive(".OPTIONS MEASURE MEASDGT=16")
     graph.add_measurement("TRAN", "edge", lambda n: f"WHEN V({n['a']})=0.5 RISE=1")

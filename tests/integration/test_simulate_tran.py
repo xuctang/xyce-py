@@ -4,8 +4,7 @@ import math
 
 import pytest
 
-from xyce_py.graph import CircuitGraph
-from xyce_py.models import Capacitor, Inductor, Resistor, VoltageSource
+from xyce_py import Capacitor, CircuitGraph, Inductor, Resistor, VoltageSource
 
 
 pytestmark = pytest.mark.xyce
@@ -17,7 +16,7 @@ def test_simulate_tran_rc_charge_real_xyce(tmp_path, xyce_path_or_skip):
         solver_params={"TIMEINT": {"RELTOL": "1e-7", "ABSTOL": "1e-10"}},
     )
     circuit.add_node("gnd", is_ground=True)
-    circuit.add_branch("vin", "gnd", [VoltageSource("src", 0.0, "PULSE(0 1 0 1u 1u 10m 20m)")])
+    circuit.add_branch("vin", "gnd", [VoltageSource("src", 0.0, transient="PULSE(0 1 0 1u 1u 10m 20m)")])
     circuit.add_branch("vin", "vout", [Resistor("r1", 1000)])
     circuit.add_branch("vout", "gnd", [Capacitor("c1", "1u")])
 
@@ -41,7 +40,7 @@ def test_simulate_tran_rc_charge_real_xyce(tmp_path, xyce_path_or_skip):
 def test_simulate_tran_rl_step_real_xyce(tmp_path, xyce_path_or_skip):
     circuit = CircuitGraph(xyce_path=xyce_path_or_skip, base_out_dir=str(tmp_path))
     circuit.add_node("gnd", is_ground=True)
-    circuit.add_branch("vin", "gnd", [VoltageSource("src", 0.0, "PULSE(0 1 0 1u 1u 10u 20u)")])
+    circuit.add_branch("vin", "gnd", [VoltageSource("src", 0.0, transient="PULSE(0 1 0 1u 1u 10u 20u)")])
     circuit.add_branch("vin", "vout", [Inductor("l1", "1m")])
     circuit.add_branch("vout", "gnd", [Resistor("r1", 100)])
 
@@ -54,7 +53,7 @@ def test_simulate_tran_rl_step_real_xyce(tmp_path, xyce_path_or_skip):
 def test_simulate_tran_pulse_source_with_start_offset_real_xyce(tmp_path, xyce_path_or_skip):
     circuit = CircuitGraph(xyce_path=xyce_path_or_skip, base_out_dir=str(tmp_path))
     circuit.add_node("gnd", is_ground=True)
-    circuit.add_branch("vin", "gnd", [VoltageSource("src", 0.0, "PULSE(0 1 5u 1u 1u 10u 25u)")])
+    circuit.add_branch("vin", "gnd", [VoltageSource("src", 0.0, transient="PULSE(0 1 5u 1u 1u 10u 25u)")])
     circuit.add_branch("vin", "vout", [Resistor("r1", 1000)])
     circuit.add_branch("vout", "gnd", [Capacitor("c1", "1n")])
 
@@ -74,7 +73,7 @@ def test_simulate_tran_collects_measurement_output_real_xyce(tmp_path, xyce_path
     circuit.add_branch(
         "vin",
         "gnd",
-        [VoltageSource("pulse", 0.0, "PULSE(0 1 0 1n 1n 5n 10n)")],
+        [VoltageSource("pulse", 0.0, transient="PULSE(0 1 0 1n 1n 5n 10n)")],
     )
     circuit.add_branch("vin", "vout", [Resistor("r1", 1000)])
     circuit.add_branch("vout", "gnd", [Capacitor("c1", "1n")])

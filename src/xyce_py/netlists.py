@@ -12,7 +12,7 @@ import tempfile
 from types import MappingProxyType
 from typing import Any
 
-from ._validation import validate_non_empty_string as _validate_non_empty_string
+from ._spice import validate_non_empty_string as _validate_non_empty_string
 from .directives import ParameterDirective, project_measurement_prefixes
 from .engine import XyceProcessResult, XyceRunError, _resolve_xyce_executable, run_xyce, validate_timeout
 from .measurements import MeasurementResult, parse_measurements

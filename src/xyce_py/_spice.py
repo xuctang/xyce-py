@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Iterator, Mapping
 from fractions import Fraction
 from math import isfinite
+import re
 from typing import Generic, TypeVar
 
 from pandas.api.types import is_float, is_integer
@@ -38,6 +39,13 @@ def validate_non_empty_string(value: object, field_name: str) -> str:
     return value
 
 
+def validate_spice_identifier(value: object, field_name: str) -> str:
+    text = validate_non_empty_string(value, field_name)
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", text):
+        raise ValueError(f"{field_name} must be a SPICE identifier.")
+    return text
+
+
 def format_spice_value(value: object, field_name: str) -> str:
     """Emit exact integers, binary64 literals or caller-owned SPICE expressions."""
     if isinstance(value, str):
@@ -62,6 +70,13 @@ def format_spice_value(value: object, field_name: str) -> str:
     else:
         raise TypeError(f"{field_name} must be numeric or a SPICE string.")
     return repr(number)
+
+
+def format_assignments(values: Mapping[str, object], field_name: str) -> str:
+    return " ".join(
+        f"{validate_spice_identifier(name, f'{field_name} key')}={format_spice_value(value, f'{field_name} value')}"
+        for name, value in values.items()
+    )
 
 
 def owned_items(items: Iterable[V], field_name: str) -> tuple[V, ...]:

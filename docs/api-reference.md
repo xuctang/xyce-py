@@ -4,7 +4,7 @@ Import these names from `xyce_py`. See the [migration guide](migration.md) for 1
 
 ### `BJT`
 
-`BJT(name, model_name)`
+`BJT(name, model_name, *, parameters=None)`
 
 Bipolar transistor with collector, base and emitter terminals.
 
@@ -21,9 +21,9 @@ Current or voltage expression, optionally rendered from mapped nodes.
 
 ### `Capacitor`
 
-`Capacitor(name, value)`
+`Capacitor(name, value, *, parameters=None)`
 
-Capacitance in farads or a native expression.
+Capacitance in farads or a native expression, with instance parameters such as IC.
 
 - `Capacitor.to_spice(node_pos, node_neg)`
 
@@ -34,6 +34,7 @@ Capacitance in farads or a native expression.
 Base for a two-terminal branch element.
 
 - `CircuitElement.to_spice(node_pos, node_neg)`
+  Return the native element line for the mapped nodes.
 
 ### `CircuitGraph`
 
@@ -91,33 +92,35 @@ The graph lacks a unique ground or fails an explicit connectivity check.
 
 ### `CurrentSource`
 
-`CurrentSource(name, dc_value, transient_expr=None)`
+`CurrentSource(name, dc_value, *, ac=None, transient=None)`
 
-Independent current source.
+Independent current source with the same arguments as VoltageSource.
 
 - `CurrentSource.to_spice(node_pos, node_neg)`
 
 ### `Diode`
 
-`Diode(name, model_name)`
+`Diode(name, model_name, *, parameters=None)`
 
-Diode referring to a named model.
+Diode referring to a named model, with optional instance parameters.
 
 - `Diode.to_spice(node_pos, node_neg)`
 
 ### `Inductor`
 
-`Inductor(name, value)`
+`Inductor(name, value, *, parameters=None)`
 
-Inductance in henries or a native expression.
+Inductance in henries or a native expression, with instance parameters such as IC.
 
 - `Inductor.to_spice(node_pos, node_neg)`
 
 ### `MOSFET`
 
-`MOSFET(name, model_name)`
+`MOSFET(name, model_name, *, parameters=None)`
 
 MOS transistor with ordered drain, gate, source and bulk.
+
+Give its size as instance parameters, such as ``parameters={"W": "10u", "L": "1u"}``.
 
 - `MOSFET.expected_terminals`
 - `MOSFET.to_spice(mapped_nodes)`
@@ -144,7 +147,9 @@ A named measurement with original text and optional numeric value.
 Base for a device with ordered terminals.
 
 - `NTerminalDevice.expected_terminals`
+  Return the number of terminals that CircuitGraph.add_device requires.
 - `NTerminalDevice.to_spice(mapped_nodes)`
+  Return the native device line for the mapped nodes in terminal order.
 
 ### `NetlistBody`
 
@@ -225,9 +230,9 @@ Native template for a branch element.
 
 ### `Resistor`
 
-`Resistor(name, value)`
+`Resistor(name, value, *, parameters=None)`
 
-Resistance in ohms or a native expression.
+Resistance in ohms or a native expression, with optional instance parameters.
 
 - `Resistor.to_spice(node_pos, node_neg)`
 
@@ -257,9 +262,9 @@ readable labels and solved_graph(row) to project one sampled solution.
 
 ### `Subcircuit`
 
-`Subcircuit(name, model_name, terminals)`
+`Subcircuit(name, model_name, terminals, *, parameters=None)`
 
-Instance of a named subcircuit.
+Instance of a named subcircuit, with optional values for its parameters.
 
 - `Subcircuit.expected_terminals`
 - `Subcircuit.to_spice(mapped_nodes)`
@@ -277,9 +282,12 @@ Accessing ``result`` rethrows the solver error for a failed point.
 
 ### `VoltageSource`
 
-`VoltageSource(name, dc_value, transient_expr=None)`
+`VoltageSource(name, dc_value, *, ac=None, transient=None)`
 
 Independent voltage source.
+
+``ac`` is the small-signal magnitude, or native text such as "1 90" with a phase in
+degrees. ``transient`` is a native waveform such as "SIN(0 1 1k)".
 
 - `VoltageSource.to_spice(node_pos, node_neg)`
 

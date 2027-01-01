@@ -62,7 +62,7 @@ from xyce_py import Capacitor, CircuitGraph, Resistor, VoltageSource
 with TemporaryDirectory() as directory:
     g = CircuitGraph(base_out_dir=directory)
     g.add_node("gnd", is_ground=True)
-    g.add_branch("in", "gnd", [VoltageSource("s", 0, "PULSE(0 1 5u 1u 1u 10u 25u)")])
+    g.add_branch("in", "gnd", [VoltageSource("s", 0, transient="PULSE(0 1 5u 1u 1u 10u 25u)")])
     g.add_branch("in", "out", [Resistor("r", 1000)])
     g.add_branch("out", "gnd", [Capacitor("c", "1n")])
     g.add_directive(".OPTIONS MEASURE MEASDGT=16")

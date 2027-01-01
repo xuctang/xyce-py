@@ -4,8 +4,8 @@ import pytest
 
 from xyce_py import OutputSpec, XyceProject
 
-from xyce_py.graph import CircuitGraph
-from xyce_py.models import (
+from xyce_py import (
+    CircuitGraph,
     CurrentSource,
     Diode,
     RawTwoTerminalElement,

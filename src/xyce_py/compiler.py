@@ -8,13 +8,14 @@ from typing import TYPE_CHECKING, Literal
 
 import networkx as nx
 
-from ._validation import FrozenMapping, owned_items, validate_non_empty_string
+from ._spice import FrozenMapping, owned_items, validate_non_empty_string
 from .directives import (
     MEASUREMENT_SUFFIXES, MeasureDirective, OptionsDirective, PrintDirective,
     measurement_family, measurement_report,
     validate_directive_blocks, validate_directive_text,
 )
-from .models import BehavioralSource, NodeRenderer, _copy_graph
+from .elements import BehavioralSource, NodeRenderer
+from .models import _copy_graph
 from .outputs import OutputSpec, _AutoMeasurement, measurement_index, normalize_output_specs
 
 if TYPE_CHECKING:

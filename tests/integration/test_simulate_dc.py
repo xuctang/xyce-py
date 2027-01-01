@@ -2,8 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from xyce_py.graph import CircuitGraph
-from xyce_py.models import Resistor, VoltageSource
+from xyce_py import CircuitGraph, Resistor, VoltageSource
 
 
 pytestmark = pytest.mark.xyce

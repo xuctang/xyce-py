@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 
-from ._validation import validate_non_empty_string as _validate_non_empty_string
+from ._spice import validate_non_empty_string as _validate_non_empty_string
 
 
 @dataclass(frozen=True)

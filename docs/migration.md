@@ -14,6 +14,8 @@ Use node attributes such as `is_device` and `is_hidden` to inspect internal Netw
 
 A capacitor midpoint can be structurally connected and still have no DC path. For a prescribed initial charge, supply the circuit's initial conditions and the appropriate transient command. An operating-point voltage alone does not establish that charge. Check solver diagnostics and print the control variables needed to verify each trajectory.
 
+Independent sources take their signals by name: `VoltageSource("s", 0, ac=1)` and `VoltageSource("s", 0, transient="SIN(0 1 1k)")` replace the third positional argument and `transient_expr`. Resistors, capacitors, inductors, diodes, transistors and subcircuits take instance parameters, such as `MOSFET("m", "NMOS", parameters={"W": "10u", "L": "1u"})` or `Capacitor("c", "1u", parameters={"IC": 0})`.
+
 Numeric arguments represent values. Use strings for native expressions, including `VoltageSource("src", "{VDD}")` together with a VDD parameter. Use the same scalar for matching sources and parameters. Numeric inputs must be finite. Non-finite markers reported by the simulator remain visible in waveform data.
 
 ## Selecting outputs

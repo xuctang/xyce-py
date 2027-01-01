@@ -8,8 +8,8 @@ from typing import cast
 
 import networkx as nx
 
-from ._validation import FrozenMapping, owned_items
-from ._validation import validate_non_empty_string as _validate_non_empty_string
+from ._spice import FrozenMapping, owned_items
+from ._spice import validate_non_empty_string as _validate_non_empty_string
 from .compiler import (
     NetlistBody, _GraphMeasurement, _InternalNode, _NetlistCompiler,
     _directive_text,
@@ -19,7 +19,8 @@ from .directives import (
     PrintDirective, _validate_spice_identifier, graph_measurement_mode, measurement_family,
     MEASUREMENT_SUFFIXES,
 )
-from .models import CircuitElement, NTerminalDevice, NodeRenderer, SolveResult
+from .elements import CircuitElement, NTerminalDevice, NodeRenderer
+from .models import SolveResult
 from .netlists import XyceProject
 from .outputs import OutputSpec
 

@@ -11,7 +11,7 @@ import re
 from types import MappingProxyType
 
 from ._subprocess import SweepProcesses, active_sweep
-from ._validation import owned_items
+from ._spice import owned_items
 from .directives import DirectiveValue, ParameterDirective, existing_param_names
 from .outputs import validate_relative_output_path
 from .netlists import XyceProject, XyceProjectResult

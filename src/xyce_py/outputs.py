@@ -10,7 +10,7 @@ from typing import Literal, TextIO
 
 import pandas as pd
 
-from ._validation import validate_non_empty_string as _validate_non_empty_string
+from ._spice import validate_non_empty_string as _validate_non_empty_string
 
 
 OutputKind = Literal["csv", "text"]

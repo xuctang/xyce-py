@@ -7,20 +7,13 @@ from numbers import Real
 import re
 from typing import Union
 
-from ._validation import FrozenMapping, format_spice_value, owned_items
-from ._validation import validate_non_empty_string as _validate_non_empty_string
+from ._spice import FrozenMapping, format_spice_value, owned_items
+from ._spice import validate_spice_identifier as _validate_spice_identifier
+from ._spice import validate_non_empty_string as _validate_non_empty_string
 from .outputs import OutputSpec, validate_relative_output_path
 
 MEASUREMENT_SUFFIXES = {"TRAN": "mt", "AC": "ma", "DC": "ms", "NOISE": "ma"}
 DirectiveValue = Union[str, int, float, Real]
-_SPICE_IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-
-
-def _validate_spice_identifier(value: object, field_name: str) -> str:
-    value = _validate_non_empty_string(value, field_name)
-    if not _SPICE_IDENTIFIER_PATTERN.fullmatch(value):
-        raise ValueError(f"{field_name} must be a SPICE identifier.")
-    return value
 
 
 def _normalize_analysis_type(analysis_type: object) -> str:

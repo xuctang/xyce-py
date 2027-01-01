@@ -39,7 +39,7 @@ def build_transient_graph(tmp_path):
         graph.add_branch(
             "vin",
             "gnd",
-            [VoltageSource("pulse", 0.0, "PULSE(0 1 0 1u 1u 5u 10u)")],
+            [VoltageSource("pulse", 0.0, transient="PULSE(0 1 0 1u 1u 5u 10u)")],
         )
         graph.add_branch("vin", "vout", [Resistor("r1", 1000)])
         graph.add_branch("vout", "gnd", [Capacitor("c1", "1u")])
