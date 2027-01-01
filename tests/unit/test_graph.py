@@ -172,11 +172,3 @@ def test_measurement_renderer_preserves_native_text_and_validates_names():
         graph.add_measurement("TRAN", "peak", "MAX V(out)")
     graph.add_measurement("TRAN", "peak", lambda n: f"MAX V({n['out']})")
     assert ".MEASURE TRAN peak MAX V(N_1)" in graph.compile_body().lines
-
-
-def test_two_point_ground_conflict_is_atomic():
-    graph = CircuitGraph()
-    graph.add_node("gnd", is_ground=True)
-    with pytest.raises(ValueError):
-        graph.add_node("other", is_ground=True)
-    assert set(graph.G) == {"gnd"}

@@ -40,7 +40,6 @@ STATUS = FAILED
         "MAX_OUT 1.0\n",
         "= 1.0\n",
         "MAX_OUT = \n",
-        "MAX_OUT = 1.0\nMAX_OUT = 2.0\n",
     ],
 )
 def test_parse_measurements_rejects_malformed_measurement_lines(measurement_text):

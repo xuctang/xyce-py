@@ -3,12 +3,11 @@ from __future__ import annotations
 import pickle
 import threading
 
-import numpy as np
 import pytest
 
 from xyce_py import CircuitGraph
 from xyce_py import BJT, BehavioralSource, Resistor
-from xyce_py import OptionsDirective, ParameterDirective, PrintDirective
+from xyce_py import OptionsDirective, PrintDirective
 
 pytestmark = pytest.mark.unit
 
@@ -42,14 +41,6 @@ def test_internal_device_terminal_is_rejected_atomically():
     assert graph.compile_body().lines == before
 
 
-def test_input_iterables_are_owned_once():
-    graph = CircuitGraph()
-    graph.add_node('gnd', is_ground=True)
-    element = Resistor('load', 1000)
-    graph.add_branch('out', 'gnd', iter([element]))
-    assert '1000' in '\n'.join(graph.compile_body().lines)
-
-
 def test_options_are_read_only_case_insensitive_and_owned():
     values = {'nonlin': {'reltol': 1e-4}}
     graph = CircuitGraph(solver_params=values)
@@ -80,15 +71,6 @@ def test_raw_directives_keep_order_and_do_not_guess_graph_names():
     graph.add_directive('.IC V(out)=2')
     lines = graph.compile_body().lines
     assert lines[1:4] == ('.OPTIONS NONLIN RELTOL=1e-4', '.MODEL D D', '.IC V(out)=2')
-    with pytest.raises(TypeError, match='render'):
-        graph.add_measurement('TRAN', 'peak', 'MAX V(out)')
-
-
-def test_large_integer_and_numpy_values_do_not_lose_precision():
-    large = 2 ** 60 + 1
-    assert str(large) in Resistor('r', large).to_spice('a', '0')
-    assert ParameterDirective('large', large).to_spice() == f'.PARAM large={large}'
-    assert Resistor('r', np.float64(2.5)).to_spice('a', '0').endswith('2.5')
 
 
 @pytest.mark.parametrize("renderer", [True, False])

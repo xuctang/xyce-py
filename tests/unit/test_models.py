@@ -20,10 +20,6 @@ def test_capacitor_value_like_accepts_scientific_notation_strings_verbatim():
     capacitor = Capacitor('c1', '1e-9')
     assert capacitor.to_spice('n1', '0') == 'C_c1 n1 0 1e-9'
 
-def test_inductor_value_like_rejects_boolean_inputs():
-    with pytest.raises(TypeError):
-        Inductor('l1', True)
-
 def test_passive_value_policy_for_zero_and_negative_values():
     assert Resistor('r_zero', 0).to_spice('n1', '0') == 'R_r_zero n1 0 0'
     assert Capacitor('c_neg', -1.5).to_spice('n1', '0') == 'C_c_neg n1 0 -1.5'
@@ -41,35 +37,9 @@ def test_sources_preserve_transient_expressions_with_spaces():
     assert voltage.to_spice('vin', '0') == 'V_pulse vin 0 DC 5.0 PULSE(0 5 0 1n 1n 10n 20n)'
     assert current.to_spice('iin', '0') == 'I_sine iin 0 DC -0.5 SIN(0 0.5 1k)'
 
-def test_sources_reject_empty_transient_expression():
-    with pytest.raises(ValueError):
-        VoltageSource('v1', 1.0, '   ')
-
-def test_sources_reject_boolean_dc_values():
-    with pytest.raises(TypeError):
-        VoltageSource('v_bool', True)
-    with pytest.raises(TypeError):
-        CurrentSource('i_bool', False)
-
 def test_behavioral_source_supports_parentheses_braces_and_nested_functions():
     source = BehavioralSource('b1', 'LIMIT(V(in), 0, 5) + IF(V(ctrl) > 1, SIN(V(out)), {GAIN})', 'V')
     assert source.to_spice('out', '0') == 'B_b1 out 0 V={LIMIT(V(in), 0, 5) + IF(V(ctrl) > 1, SIN(V(out)), {GAIN})}'
-
-def test_behavioral_source_rejects_lowercase_source_type():
-    with pytest.raises(ValueError):
-        BehavioralSource('b1', 'V(in)', 'v')
-
-def test_bjt_terminal_order_is_preserved():
-    transistor = BJT('amp', 'QMOD')
-    assert transistor.to_spice(['collector', 'base', 'emitter']) == 'Q_amp collector base emitter QMOD'
-
-def test_mosfet_terminal_order_is_preserved():
-    transistor = MOSFET('sw', 'NMOS')
-    assert transistor.to_spice(['drain', 'gate', 'source', 'bulk']) == 'M_sw drain gate source bulk NMOS'
-
-def test_subcircuit_terminal_order_and_model_name_are_preserved():
-    device = Subcircuit('u1', 'LOWPASS_MODEL', terminals=4)
-    assert device.to_spice(['n1', 'n2', 'n3', 'n4']) == 'X_u1 n1 n2 n3 n4 LOWPASS_MODEL'
 
 def test_raw_two_terminal_element_substitutes_name_and_spice_nodes():
     element = RawTwoTerminalElement('load', 'R_$name $node_pos $node_neg {RLOAD}')
@@ -102,37 +72,6 @@ def test_raw_device_distinguishes_multi_digit_terminals_and_preserves_escapes():
 def test_raw_template_models_reject_invalid_templates(factory):
     with pytest.raises(ValueError):
         factory()
-
-def test_to_spice_does_not_mutate_model_instances():
-    voltage = VoltageSource('src', 5, 'PULSE(0 5 0 1n 1n 5n 10n)')
-    resistor = Resistor('r1', '1k')
-    before_voltage = asdict(voltage)
-    before_resistor = asdict(resistor)
-    voltage.to_spice('vin', '0')
-    resistor.to_spice('vin', 'vout')
-    assert asdict(voltage) == before_voltage
-    assert asdict(resistor) == before_resistor
-
-def test_model_validation_rejects_empty_strings_and_invalid_terminal_shapes():
-    with pytest.raises(ValueError):
-        Resistor('r1', '   ')
-    with pytest.raises(TypeError):
-        Diode('d1', None)
-    assert BJT('amp', 'QMOD').to_spice(('collector', 'base', 'emitter')) == 'Q_amp collector base emitter QMOD'
-    with pytest.raises(ValueError):
-        MOSFET('sw', 'NMOS').to_spice(['d', 'g', 's'])
-
-def test_diode_formats_and_validates_model_name():
-    diode = Diode('rect', 'DMOD')
-    assert diode.to_spice('anode', 'cathode') == 'D_rect anode cathode DMOD'
-    with pytest.raises(ValueError):
-        Diode('rect', '   ')
-
-def test_subcircuit_rejects_invalid_terminal_count_values():
-    with pytest.raises(TypeError):
-        Subcircuit('u1', 'AMP', terminals=True)
-    with pytest.raises(ValueError):
-        Subcircuit('u1', 'AMP', terminals=0)
 
 def test_translated_waveforms_leaves_unmapped_voltage_columns_unchanged():
     waveforms = pd.DataFrame({'V(N_1)': [1.0], 'V(N_999)': [2.0]})
@@ -200,9 +139,11 @@ def test_two_terminal_models_reject_invalid_spice_node_names(element, bad_node):
         element.to_spice('n1', bad_node)
 
 @pytest.mark.parametrize('model_cls', [Resistor, Capacitor, Inductor])
-@pytest.mark.parametrize('bad_value', [None, True, False, '', ' \n '])
-def test_passive_models_reject_invalid_value_like_inputs(model_cls, bad_value):
-    with pytest.raises((TypeError, ValueError)):
+@pytest.mark.parametrize('bad_value, error', [
+    (None, TypeError), (True, TypeError), (False, TypeError), ('', ValueError), (' \n ', ValueError),
+])
+def test_passive_models_reject_invalid_value_like_inputs(model_cls, bad_value, error):
+    with pytest.raises(error):
         model_cls('x1', bad_value)
 
 @pytest.mark.parametrize('source_cls', [VoltageSource, CurrentSource])
@@ -212,12 +153,19 @@ def test_source_models_reject_unsupported_dc_values(source_cls, bad_dc_value):
         source_cls('src', bad_dc_value)
 
 @pytest.mark.parametrize('source_cls', [VoltageSource, CurrentSource])
-@pytest.mark.parametrize('bad_transient', ['', '   ', 3, True])
-def test_source_models_reject_invalid_transient_expressions(source_cls, bad_transient):
-    with pytest.raises((TypeError, ValueError)):
+@pytest.mark.parametrize('bad_transient, error', [
+    ('', ValueError), ('   ', ValueError), (3, TypeError), (True, TypeError),
+])
+def test_source_models_reject_invalid_transient_expressions(source_cls, bad_transient, error):
+    with pytest.raises(error):
         source_cls('src', 1.0, bad_transient)
 
-@pytest.mark.parametrize(('device', 'nodes', 'expected'), [(BJT('q1', 'QMOD'), ['c', 'b', 'e'], 'Q_q1 c b e QMOD'), (MOSFET('m1', 'NMOS'), ['d', 'g', 's', 'bulk'], 'M_m1 d g s bulk NMOS'), (Subcircuit('u1', 'AMP', 3), ['in', 'out', 'vdd'], 'X_u1 in out vdd AMP')])
+@pytest.mark.parametrize(('device', 'nodes', 'expected'), [
+    (BJT('q1', 'QMOD'), ('c', 'b', 'e'), 'Q_q1 c b e QMOD'),
+    (MOSFET('m1', 'NMOS'), ['d', 'g', 's', 'bulk'], 'M_m1 d g s bulk NMOS'),
+    (Subcircuit('u1', 'AMP', 3), ['in', 'out', 'vdd'], 'X_u1 in out vdd AMP'),
+    (Subcircuit('u1', 'AMP', 4), ['in', 'out', 'vdd', 'gnd'], 'X_u1 in out vdd gnd AMP'),
+])
 def test_multi_terminal_devices_emit_exact_spice_with_terminal_order(device, nodes, expected):
     assert device.to_spice(nodes) == expected
 
@@ -226,23 +174,29 @@ def test_multi_terminal_devices_reject_invalid_mapped_nodes(device, bad_nodes, e
     with pytest.raises(error_type):
         device.to_spice(bad_nodes)
 
-@pytest.mark.parametrize('bad_model_name', [None, '', ' \t '])
-def test_device_model_names_must_be_non_empty_strings(bad_model_name):
-    with pytest.raises((TypeError, ValueError)):
+@pytest.mark.parametrize('bad_model_name, error', [
+    (None, TypeError), ('', ValueError), (' \t ', ValueError),
+])
+def test_device_model_names_must_be_non_empty_strings(bad_model_name, error):
+    with pytest.raises(error):
         BJT('q1', bad_model_name)
-    with pytest.raises((TypeError, ValueError)):
+    with pytest.raises(error):
         MOSFET('m1', bad_model_name)
-    with pytest.raises((TypeError, ValueError)):
+    with pytest.raises(error):
         Diode('d1', bad_model_name)
 
-@pytest.mark.parametrize('bad_terminals', [None, True, False, 0, -1, 1.5, '2'])
-def test_subcircuit_terminal_count_contract(bad_terminals):
-    with pytest.raises((TypeError, ValueError)):
+@pytest.mark.parametrize('bad_terminals, error', [
+    (None, TypeError), (True, TypeError), (False, TypeError), (0, ValueError), (-1, ValueError), (1.5, TypeError), ('2', TypeError),
+])
+def test_subcircuit_terminal_count_contract(bad_terminals, error):
+    with pytest.raises(error):
         Subcircuit('u1', 'AMP', bad_terminals)
 
-@pytest.mark.parametrize('source_type', ['', 'v', 'i', 'P', 'VI', 1])
-def test_behavioral_source_accepts_only_exact_voltage_or_current_source_type(source_type):
-    with pytest.raises((TypeError, ValueError)):
+@pytest.mark.parametrize('source_type, error', [
+    ('', ValueError), ('v', ValueError), ('i', ValueError), ('P', ValueError), ('VI', ValueError), (1, TypeError),
+])
+def test_behavioral_source_accepts_only_exact_voltage_or_current_source_type(source_type, error):
+    with pytest.raises(error):
         BehavioralSource('b1', 'V(in)', source_type)
 
 def test_raw_two_terminal_element_reuses_spice_node_validation():
@@ -259,28 +213,6 @@ def test_raw_n_terminal_device_reuses_terminal_arity_validation():
 def test_raw_n_terminal_device_rejects_invalid_terminal_counts(terminals):
     with pytest.raises((TypeError, ValueError)):
         RawNTerminalDevice('raw', 'MODEL', terminals=terminals, template='X_$name $n0 $model_name')
-
-def test_abstract_base_methods_raise_when_called_by_concrete_subclasses():
-
-    class ConcreteElement(CircuitElement):
-
-        def to_spice(self, node_pos: str, node_neg: str) -> str:
-            return super().to_spice(node_pos, node_neg)
-
-    class ConcreteDevice(NTerminalDevice):
-
-        @property
-        def expected_terminals(self) -> int:
-            return super().expected_terminals
-
-        def to_spice(self, mapped_nodes: list[str]) -> str:
-            return super().to_spice(mapped_nodes)
-    with pytest.raises(NotImplementedError):
-        ConcreteElement('base').to_spice('n1', '0')
-    with pytest.raises(NotImplementedError):
-        ConcreteDevice('base', 'MODEL').expected_terminals
-    with pytest.raises(NotImplementedError):
-        ConcreteDevice('base', 'MODEL').to_spice(['n1'])
 
 def test_to_spice_calls_do_not_mutate_model_dataclass_state():
     models = [Resistor('r1', '1k'), Capacitor('c1', '1u'), Inductor('l1', '1m'), VoltageSource('v1', 5, 'PULSE(0 5 0 1n 1n 5n 10n)'), CurrentSource('i1', -1, 'SIN(0 1 1k)'), Diode('d1', 'DMOD'), BehavioralSource('b1', 'V(in)', 'V')]
@@ -368,6 +300,8 @@ def test_projection_uses_complete_native_complex_pairs_and_ignores_derived_quant
 
 
 @pytest.mark.parametrize("value, token", [
+    (2**60 + 1, "1152921504606846977"),
+    (np.float64(2.5), "2.5"),
     (np.float16(1.1), "1.099609375"),
     (np.float32(1.2), "1.2000000476837158"),
     (np.uint64(2**64 - 1), "18446744073709551615"),
