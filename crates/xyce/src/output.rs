@@ -1,14 +1,13 @@
 use std::{
     collections::BTreeMap,
-    fs::{self, File},
-    io,
+    fs, io,
     path::{Path, PathBuf},
 };
 
 use crate::{
     error::{InvalidOutput, Malformed, OutputError, RunError},
     measurement::{Measurement, parse_measurements},
-    run::NETLIST_NAME,
+    run::{Created, NETLIST_NAME},
     waveform::Waveforms,
 };
 
@@ -127,41 +126,52 @@ pub fn report_path(analysis: &str, measurement: &str) -> Option<String> {
     ))
 }
 
-/// Refuse outputs that are the netlist of the run, and exclusive outputs that
-/// are one file.
+/// Create the folders of the outputs, which Xyce does not do, and refuse outputs
+/// that Xyce cannot write or that cannot be told apart. `directory` holds only the
+/// netlist yet.
 ///
-/// The files are tried out inside `directory`, because names that differ in
-/// case or in their Unicode form are one file on some volumes and two on others.
-pub(crate) fn check_files(outputs: &[OutputSpec], directory: &Path) -> Result<(), RunError> {
-    let trial = tempfile::Builder::new()
-        .prefix("xyce-")
-        .tempdir_in(directory)
-        .map_err(RunError::io(directory))?;
-    let root = trial.path();
-    let netlist = root.join(NETLIST_NAME);
-    File::create(&netlist).map_err(RunError::io(&netlist))?;
+/// The names are tried out in their own places, because names that differ in case
+/// or in their Unicode form are one file on some volumes and two on others.
+pub(crate) fn prepare(
+    outputs: &[OutputSpec],
+    directory: &Path,
+    created: &mut Created,
+) -> Result<(), RunError> {
     let invalid = |spec: &OutputSpec, reason| {
         let OutputSpec { name, path, .. } = spec;
         RunError::Invalid(InvalidOutput(format!("Output {name:?}: {path:?} {reason}")))
     };
+    // A measurement path is the beginning of a name, not a file of its own.
+    let is_file = |spec: &OutputSpec| spec.kind != OutputKind::Measurements;
     for spec in outputs {
-        let path = root.join(&spec.path);
-        if spec.kind != OutputKind::Measurements && path.is_file() {
-            return Err(invalid(spec, "is the netlist of the run"));
+        let path = if is_file(spec) {
+            Path::new(&spec.path)
+        } else {
+            spec.folder()
+        };
+        if path.ancestors().any(|path| directory.join(path).is_file()) {
+            return Err(invalid(spec, "is the netlist of the run or lies below it"));
         }
     }
-    for spec in outputs.iter().filter(|spec| spec.exclusive) {
-        let path = root.join(&spec.path);
-        let folder = root.join(spec.folder());
-        fs::create_dir_all(&folder).map_err(RunError::io(folder))?;
-        match File::create_new(&path) {
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                return Err(invalid(spec, "is the same file as an earlier output"));
-            }
-            created => created.map_err(RunError::io(path))?,
-        };
+    for spec in outputs {
+        let folder = directory.join(spec.folder());
+        created.folder(&folder).map_err(RunError::io(folder))?;
     }
-    trial.close().map_err(RunError::io(directory))
+    let mut trial = Created::default();
+    for spec in outputs.iter().filter(|spec| is_file(spec)) {
+        let path = directory.join(&spec.path);
+        if path.is_dir() {
+            return Err(invalid(spec, "is also the folder of an output"));
+        }
+        if !spec.exclusive {
+            continue;
+        }
+        trial.file(&path).map_err(|error| match error.kind() {
+            io::ErrorKind::AlreadyExists => invalid(spec, "is the same file as an earlier output"),
+            _ => RunError::io(path)(error),
+        })?;
+    }
+    trial.undo().map_err(RunError::io(directory))
 }
 
 /// A loaded output file.
@@ -315,7 +325,11 @@ mod tests {
         let waves = |path| OutputSpec::new(path, path, OutputKind::Waveforms).unwrap();
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path();
-        let check = |outputs: &[OutputSpec]| check_files(outputs, root);
+        let check = |outputs: &[OutputSpec]| {
+            let mut created = Created::default();
+            created.file(&root.join(NETLIST_NAME)).unwrap();
+            prepare(outputs, root, &mut created)
+        };
         for (first, second) in [
             ("a", "./a"),
             ("a", "A"),
@@ -324,7 +338,7 @@ mod tests {
         ] {
             let probe = tempfile::tempdir_in(root).unwrap();
             fs::create_dir(probe.path().join("b")).unwrap();
-            File::create(probe.path().join(first)).unwrap();
+            fs::write(probe.path().join(first), "").unwrap();
             let same = probe.path().join(second).exists();
             drop(probe);
             let outputs = [waves(first), waves(second)];
@@ -333,7 +347,10 @@ mod tests {
             let refused = matches!(check(&outputs), Err(RunError::Invalid(_)));
             assert_eq!(refused, same, "{first} {second}");
         }
-        assert!(check(&[waves("./circuit.cir").optional()]).is_err());
+        for path in ["./circuit.cir", "circuit.cir/a/b"] {
+            let refused = check(&[waves("b/a"), waves(path).optional()]);
+            assert!(matches!(refused, Err(RunError::Invalid(_))), "{path}");
+        }
         let reports = OutputSpec::new("m", "circuit.cir", OutputKind::Measurements).unwrap();
         check(&[reports, waves("b/circuit.cir")]).unwrap();
         assert_eq!(fs::read_dir(root).unwrap().count(), 0);

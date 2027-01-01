@@ -1,6 +1,6 @@
 use std::{
     collections::VecDeque,
-    fs, iter,
+    iter,
     num::NonZeroUsize,
     panic,
     path::{Path, PathBuf},
@@ -11,7 +11,7 @@ use std::{
 use crate::{
     error::RunError,
     process::Solver,
-    run::{Project, RunResult, claim},
+    run::{Created, Project, RunResult, claim},
 };
 
 /// The `.PARAM` names and values of one point, written as they are.
@@ -39,6 +39,8 @@ pub struct Sweep {
     workers: NonZeroUsize,
     started: usize,
     running: VecDeque<JoinHandle<SweepPoint>>,
+    /// The folders of a sweep that runs no point are removed in the end.
+    created: Created,
 }
 
 #[derive(Debug)]
@@ -59,9 +61,12 @@ impl Sweep {
         let directory = directory
             .map(|path| std::path::absolute(path).map_err(RunError::io(path)))
             .transpose()?;
-        if let Some(directory) = &directory {
-            claim(directory, FIRST, |point| fs::create_dir(point))?;
-        }
+        let created = match &directory {
+            Some(directory) => claim(directory, |created| {
+                created.new_folder(&directory.join(FIRST))
+            })?,
+            None => Created::default(),
+        };
         Ok(Self {
             work: Arc::new(Work {
                 project,
@@ -71,6 +76,7 @@ impl Sweep {
             workers,
             started: 0,
             running: VecDeque::new(),
+            created,
         })
     }
 
@@ -100,7 +106,12 @@ impl Sweep {
         self.running.len() < self.workers.get() && !self.work.solver.interrupt.is_triggered()
     }
 
+    /// Start a point, or do nothing after an interrupt, which may have come while
+    /// the point was made.
     pub fn start(&mut self, parameters: Parameters) {
+        if self.work.solver.interrupt.is_triggered() {
+            return;
+        }
         let work = self.work.clone();
         let index = self.started;
         self.started += 1;
@@ -123,11 +134,7 @@ impl Drop for Sweep {
         for point in self.running.drain(..) {
             let _ = point.join();
         }
-        if self.started == 0
-            && let Some(directory) = &self.work.directory
-        {
-            let _ = fs::remove_dir(directory.join(FIRST));
-        }
+        let _ = self.created.undo();
     }
 }
 

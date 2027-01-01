@@ -67,6 +67,23 @@ def test_sweep_directory_must_be_new_or_empty(python_solver, tmp_path):
         ECHO.sweep([{}], run_dir=tmp_path / "sweep", xyce_path=python_solver)
 
 
+@pytest.mark.parametrize("made", ["before", "by the sweep"])
+def test_a_stop_while_the_first_point_is_made_leaves_the_directory_free(python_solver, tmp_path, made):
+    target = tmp_path / "study" / "sweep"
+    if made == "before":
+        target.mkdir(parents=True)
+
+    def points():
+        runs.stop()
+        yield {"R": 1}
+
+    runs = ECHO.sweep(points(), run_dir=target, xyce_path=python_solver)
+    assert list(runs) == []
+    assert list(tmp_path.glob("study/**/*")) == ([target] if made == "before" else [])
+    run, = ECHO.sweep([{"R": 1}], run_dir=target, xyce_path=python_solver)
+    assert value(run) == 1
+
+
 @pytest.mark.parametrize("workers", [1, 2])
 def test_points_are_consumed_on_demand_by_the_calling_thread(python_solver, workers):
     consumed = []

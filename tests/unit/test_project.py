@@ -93,6 +93,31 @@ def test_one_of_several_callers_gets_a_run_directory(python_solver, tmp_path, ki
             assert len(list(target.rglob("by"))) == used
 
 
+@pytest.mark.parametrize("made", ["before", "by the run"])
+@pytest.mark.parametrize("paths", [["circuit.cir/log"], ["a/b.csv", "./circuit.cir/b/log"], ["a", "a/log"]])
+def test_outputs_that_cannot_be_written_are_refused_without_a_trace(python_solver, tmp_path, made, paths):
+    target = tmp_path / "study" / "run"
+    if made == "before":
+        target.mkdir(parents=True)
+    project = XyceProject("# title\nopen('ran', 'w').close()\n", [OutputSpec(path, path, "text", False) for path in paths])
+    for run in (project.run, lambda **options: next(project.sweep([{}], **options))):
+        with pytest.raises(ValueError, match="netlist|folder"):
+            run(run_dir=target, xyce_path=python_solver)
+        assert list(tmp_path.glob("study/**/*")) == ([target] if made == "before" else [])
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX path limit")
+def test_a_run_directory_may_be_as_long_as_its_files_allow(python_solver, tmp_path):
+    # Room for a separator, the longest file name of the run and the final NUL.
+    length = os.pathconf(tmp_path, "PC_PATH_MAX") - 1 - len("circuit.cir") - 1
+    target = tmp_path
+    while (missing := length - len(os.fsencode(target))) > 0:
+        target /= "d" * (missing - 1 if missing <= 201 else min(200, missing - 3))
+    result = XyceProject(DECK, [OutputSpec("wave", "wave.csv", exclusive=True)]).run(run_dir=target, xyce_path=python_solver)
+    assert len(os.fsencode(target)) == length
+    assert result.outputs["wave"].iloc[0, 0] == 2
+
+
 def test_relative_paths_start_in_the_working_directory_of_the_caller(python_solver, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     solver = os.path.join(".", Path(python_solver).name)

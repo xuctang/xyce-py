@@ -1,7 +1,7 @@
 use std::{
     ffi::OsString,
     fs::{self, File},
-    io::{self, Write},
+    io,
     path::{Path, PathBuf},
 };
 
@@ -9,7 +9,7 @@ use tempfile::TempDir;
 
 use crate::{
     error::{FailureCause, InvalidOutput, RunError},
-    output::{Output, OutputSpec, check_files},
+    output::{Output, OutputSpec, prepare},
     process::{Execution, Solver},
 };
 
@@ -76,19 +76,11 @@ impl Project {
     ) -> Result<RunResult, RunError> {
         solver.interrupt.check()?;
         let directory = RunDirectory::new(directory, &solver.temporary)?;
-        claim(directory.path(), NETLIST_NAME, |deck| {
-            File::create_new(deck)?.write_all(netlist.as_bytes())
-        })?;
-        if let Err(error) = check_files(&self.outputs, directory.path()) {
-            // Nothing has run, so the directory stays usable.
-            let _ = fs::remove_file(directory.path().join(NETLIST_NAME));
-            return Err(error);
-        }
-        // Xyce does not create the folders of its output files.
-        for spec in &self.outputs {
-            let folder = directory.path().join(spec.folder());
-            fs::create_dir_all(&folder).map_err(RunError::io(folder))?;
-        }
+        let deck = directory.path().join(NETLIST_NAME);
+        let mut created = claim(directory.path(), |created| created.file(&deck))?;
+        prepare(&self.outputs, directory.path(), &mut created)?;
+        fs::write(&deck, netlist).map_err(RunError::io(&deck))?;
+        created.keep();
         let arguments = options.iter().copied().chain([NETLIST_NAME]);
         let result = solver
             .execute(arguments.map(OsString::from), directory.path())
@@ -174,36 +166,91 @@ impl RunDirectory {
     }
 }
 
-/// Take a new or empty directory by creating the first `entry` in it. Of several
+/// What was made for a run that has not started. It is removed again unless it is
+/// kept. Folders that others have filled stay.
+#[derive(Debug, Default)]
+pub(crate) struct Created {
+    folders: Vec<PathBuf>,
+    files: Vec<PathBuf>,
+}
+
+impl Created {
+    /// Create an empty file that does not exist yet.
+    pub(crate) fn file(&mut self, path: &Path) -> io::Result<()> {
+        File::create_new(path)?;
+        self.files.push(path.into());
+        Ok(())
+    }
+
+    /// Create a folder that does not exist yet.
+    pub(crate) fn new_folder(&mut self, path: &Path) -> io::Result<()> {
+        fs::create_dir(path)?;
+        self.folders.push(path.into());
+        Ok(())
+    }
+
+    /// Create a folder and its parents where they are missing.
+    pub(crate) fn folder(&mut self, path: &Path) -> io::Result<()> {
+        let missing: Vec<_> = path.ancestors().take_while(|path| !path.exists()).collect();
+        for path in missing.into_iter().rev() {
+            match self.new_folder(path) {
+                // Another run has just made it.
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists && path.is_dir() => {}
+                created => created?,
+            }
+        }
+        // Reports anything else that has the name.
+        fs::create_dir_all(path)
+    }
+
+    pub(crate) fn keep(&mut self) {
+        self.folders.clear();
+        self.files.clear();
+    }
+
+    pub(crate) fn undo(&mut self) -> io::Result<()> {
+        let files = self.files.drain(..).map(fs::remove_file);
+        let folders = self.folders.drain(..).rev().map(fs::remove_dir);
+        files.chain(folders).fold(Ok(()), io::Result::and)
+    }
+}
+
+impl Drop for Created {
+    fn drop(&mut self) {
+        let _ = self.undo();
+    }
+}
+
+/// Take a new or empty directory by creating the first entry in it. Of several
 /// callers at most one succeeds, and older files are never mixed in.
 pub(crate) fn claim(
     directory: &Path,
-    entry: &str,
-    create: impl FnOnce(&Path) -> io::Result<()>,
-) -> Result<(), RunError> {
-    let used = || {
-        io::Error::new(
-            io::ErrorKind::AlreadyExists,
-            "the run directory is not empty",
-        )
-    };
+    create: impl FnOnce(&mut Created) -> io::Result<()>,
+) -> Result<Created, RunError> {
+    let mut created = Created::default();
+    let mut entry = Created::default();
+    let is_empty = |but: usize| fs::read_dir(directory).map(|entries| entries.count() <= but);
     let claim = || {
-        fs::create_dir_all(directory)?;
-        if fs::read_dir(directory)?.next().is_some() {
-            return Err(used());
+        created.folder(directory)?;
+        // A sweep and a run start with different entries. Each looks again after it
+        // has created its own, so that at least one of them sees the other.
+        let claimed = is_empty(0)?
+            && match create(&mut entry) {
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => false,
+                created => created.and_then(|()| is_empty(1))?,
+            };
+        if !claimed {
+            // The folders now belong to the other caller.
+            created.keep();
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "the run directory is not empty",
+            ));
         }
-        let entry = directory.join(entry);
-        create(&entry).map_err(|error| match error.kind() {
-            io::ErrorKind::AlreadyExists => used(),
-            _ => error,
-        })?;
-        // A sweep and a run start with different entries. Each looks after it has
-        // created its own, so that at least one of them sees the other.
-        if fs::read_dir(directory)?.count() > 1 {
-            fs::remove_file(&entry).or_else(|_| fs::remove_dir(&entry))?;
-            return Err(used());
-        }
+        created.folders.append(&mut entry.folders);
+        created.files.append(&mut entry.files);
         Ok(())
     };
-    claim().map_err(RunError::io(directory))
+    claim().map_err(RunError::io(directory))?;
+    Ok(created)
 }

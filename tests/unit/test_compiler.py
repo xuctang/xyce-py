@@ -161,7 +161,7 @@ def test_print_files_are_compared_as_the_volume_of_the_run_does(xyce_stub, tmp_p
     if (tmp_path / f"{name}.csv").exists():
         with pytest.raises(ValueError, match="same file"):
             project.run(run_dir=tmp_path / "run")
-        assert list((tmp_path / "run").iterdir()) == []
+        assert not (tmp_path / "run").exists()
     else:
         outputs = project.run(run_dir=tmp_path / "run").outputs
         assert [outputs[key].iloc[0, 0] for key in (first, name)] == [3, 1.5]
