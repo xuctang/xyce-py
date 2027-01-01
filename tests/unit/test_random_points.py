@@ -22,6 +22,15 @@ def test_points_equal_one_shared_generator_of_python(seed):
     assert [list(point) for point in points[:1]] == [["R", "C", "L"]]
 
 
+@pytest.mark.parametrize("seed", [2**19968 - 1, 2**19968, 2**19969, -(3**30000)],
+                         ids=["624 words", "625 words", "next", "many"])
+def test_every_bit_of_a_long_seed_counts(seed):
+    generator = random.Random(seed)
+    expected = [{"R": generator.uniform(900, 1100.5), "C": generator.gauss(1e-9, 2e-10), "L": generator.gauss(-3, 0.25)}
+                for _ in range(1000)]
+    assert list(random_points(PARAMETERS, 1000, seed)) == expected
+
+
 def test_points_are_made_on_demand_and_the_seed_defaults_to_zero():
     points = random_points(PARAMETERS, 10**12)
     assert list(islice(points, 2)) == list(random_points(PARAMETERS, 2, 0))

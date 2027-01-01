@@ -2,8 +2,6 @@
 
 use std::hint::black_box;
 
-use rand_mt::Mt;
-
 use crate::{error::InvalidDistribution, sweep::Parameters};
 
 /// How a parameter is distributed.
@@ -55,7 +53,7 @@ impl RandomPoints {
             parameters,
             left: samples,
             generator: Generator {
-                twister: Mt::new_with_key(seed.iter().copied()),
+                twister: Twister::new(seed),
                 second: None,
             },
         }
@@ -92,7 +90,7 @@ impl Iterator for RandomPoints {
 
 #[derive(Debug, Clone)]
 struct Generator {
-    twister: Mt,
+    twister: Twister,
     /// Normal values are made in pairs.
     second: Option<f64>,
 }
@@ -116,6 +114,68 @@ impl Generator {
         // That of macOS rounds some values differently than the two calls of Python.
         self.second = Some(black_box(angle).sin() * radius);
         angle.cos() * radius
+    }
+}
+
+/// MT19937 with the seeding by `init_by_array` of its authors, as in Python.
+#[derive(Debug, Clone)]
+struct Twister {
+    state: [u32; Self::SIZE],
+    next: usize,
+}
+
+impl Twister {
+    const SIZE: usize = 624;
+
+    /// Every word of the key counts, also beyond the size of the state.
+    fn new(key: &[u32]) -> Self {
+        let key = if key.is_empty() { &[0] } else { key };
+        let mut state = [19_650_218; Self::SIZE];
+        for index in 1..Self::SIZE {
+            state[index] = Self::folded(state[index - 1])
+                .wrapping_mul(1_812_433_253)
+                .wrapping_add(index as u32);
+        }
+        let mut twister = Self { state, next: 1 };
+        for index in 0..key.len().max(Self::SIZE) {
+            let index = index % key.len();
+            twister.mix(1_664_525, key[index].wrapping_add(index as u32));
+        }
+        for _ in 1..Self::SIZE {
+            twister.mix(1_566_083_941, (twister.next as u32).wrapping_neg());
+        }
+        twister.state[0] = 1 << 31;
+        twister.next = 0;
+        twister
+    }
+
+    fn folded(word: u32) -> u32 {
+        word ^ (word >> 30)
+    }
+
+    /// One step of the seeding, which goes round the places 1 to 623.
+    fn mix(&mut self, factor: u32, term: u32) {
+        let place = self.next;
+        let before = Self::folded(self.state[place - 1]).wrapping_mul(factor);
+        self.state[place] = (self.state[place] ^ before).wrapping_add(term);
+        self.next += 1;
+        if self.next == Self::SIZE {
+            self.state[0] = self.state[Self::SIZE - 1];
+            self.next = 1;
+        }
+    }
+
+    fn next_u32(&mut self) -> u32 {
+        let place = self.next;
+        self.next = (place + 1) % Self::SIZE;
+        let word = (self.state[place] & (1 << 31)) | (self.state[self.next] & !(1 << 31));
+        let twist = if word & 1 == 1 { 0x9908_b0df } else { 0 };
+        let mut word = self.state[(place + 397) % Self::SIZE] ^ (word >> 1) ^ twist;
+        self.state[place] = word;
+        word ^= word >> 11;
+        word ^= (word << 7) & 0x9d2c_5680;
+        word ^= (word << 15) & 0xefc6_0000;
+        word ^ (word >> 18)
     }
 }
 

@@ -11,7 +11,6 @@ publish.workspace = true
 [dependencies]
 memchr = "2.8"
 process-wrap = { version = "11.1", default-features = false, features = ["std", "process-session", "creation-flags", "job-object", "kill-on-drop"] }
-rand_mt = { version = "6.1", default-features = false }
 tempfile = "3.27"
 thiserror = "2.0"
 which = "8.0"

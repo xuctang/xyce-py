@@ -58,7 +58,8 @@ def random_points(
     if isinstance(samples, bool) or isinstance(seed, bool):
         raise TypeError("samples and seed must be integers.")
     magnitude = abs(index(seed))
-    words = [magnitude >> shift & 0xFFFFFFFF for shift in range(0, max(magnitude.bit_length(), 1), 32)]
+    data = magnitude.to_bytes(4 * max(1, (magnitude.bit_length() + 31) // 32), "little")
+    words = [int.from_bytes(data[start:start + 4], "little") for start in range(0, len(data), 4)]
     names = tuple(parameters)
     values = _native.RandomPoints([(item._kind, *astuple(item)) for item in parameters.values()], samples, words)
     return (dict(zip(names, point, strict=True)) for point in values)
