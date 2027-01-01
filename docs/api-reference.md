@@ -56,6 +56,12 @@ the mapping from user node keys to SPICE identifiers. It must not change the cir
   Add a user node, optionally assigning the unique ground reference.
 - `CircuitGraph.compile_body()`
   Compile the present state of the circuit. Later edits do not change the body.
+- `CircuitGraph.expanded_graph()`
+  Return a copy of ``G`` in which every element has an edge of its own.
+
+  The junctions between the series elements of a branch become nodes with the
+  attributes ``is_hidden=True`` and ``spice_name``, their name in the netlist. The
+  edges of a branch keep its key and attributes.
 - `CircuitGraph.simulate(analysis, *, print_vars=None, directives=(), outputs=(), precision=None, run_dir=None, xyce_path=None, timeout=None)`
   Run one .OP, .TRAN, .AC, .DC or .NOISE statement and load its waveforms.
 

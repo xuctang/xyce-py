@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Hashable, Iterable, Mapping
+from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping
 from copy import copy, deepcopy
 from dataclasses import dataclass
 from itertools import count
@@ -25,10 +25,10 @@ class CircuitTopologyError(RuntimeError):
 
 
 @dataclass(frozen=True)
-class _DeviceNode:
-    """The node that stands for a device in the topology graph."""
+class _InternalNode:
+    """A graph node that stands for a device, or for a junction inside a branch by its name."""
 
-    key: int | bytes
+    key: int | bytes | str
 
 
 def _directive_text(item: object) -> str:
@@ -108,8 +108,8 @@ class CircuitGraph:
         if node_id is None or not isinstance(node_id, Hashable):
             raise TypeError("node_id must be hashable.")
         hash(node_id)
-        if isinstance(node_id, _DeviceNode):
-            raise ValueError("The graph node of a device cannot be used as a circuit node.")
+        if isinstance(node_id, _InternalNode):
+            raise ValueError("The graph node of a device or junction cannot be used as a circuit node.")
 
     def add_node(self, node_id: Hashable, is_ground: bool = False) -> None:
         """Add a user node, optionally assigning the unique ground reference."""
@@ -145,7 +145,7 @@ class CircuitGraph:
             raise ValueError(f"nodes must contain exactly {device.expected_terminals} node identifiers.")
         instance = device._instance_name
         # bytes.upper changes ASCII letters only, as Xyce does.
-        device_node_id = _DeviceNode(instance.encode().upper() if instance else len(self.G))
+        device_node_id = _InternalNode(instance.encode().upper() if instance else len(self.G))
         if device_node_id in self.G:
             raise ValueError(f"Device instance '{instance}' already exists in the graph.")
         for node in items:
@@ -168,27 +168,56 @@ class CircuitGraph:
             _directive_text(directive)
         self._spice_directives.append(directive)
 
-    def compile_body(self) -> NetlistBody:
-        """Compile the present state of the circuit. Later edits do not change the body."""
+    def _spice_names(self) -> Mapping[Hashable, str]:
         self._validate_ground()
         number = count(1)
-        names: Mapping[Hashable, str] = FrozenMapping({
+        return FrozenMapping({
             node: "0" if data.get("is_ground") else f"N_{next(number)}"
             for node, data in self.G.nodes(data=True) if not data.get("is_device")
         })
+
+    def _branches(
+        self, names: Mapping[Hashable, str],
+    ) -> Iterator[tuple[Hashable, Hashable, int, list[CircuitElement], list[str]]]:
+        """Yield the ends, key and elements of each branch, and the SPICE names of its junctions."""
+        for a, b, key, data in self.G.edges(keys=True, data=True):
+            if not data.get("is_device_link"):
+                elements = data["elements"]
+                yield a, b, key, elements, [
+                    f"_INT_{names[a]}_{names[b]}_{key}_step{i}" for i in range(1, len(elements))]
+
+    def expanded_graph(self) -> nx.MultiDiGraph:
+        """Return a copy of ``G`` in which every element has an edge of its own.
+
+        The junctions between the series elements of a branch become nodes with the
+        attributes ``is_hidden=True`` and ``spice_name``, their name in the netlist. The
+        edges of a branch keep its key and attributes.
+        """
+        expanded = self.G.copy()
+        for a, b, key, elements, junctions in self._branches(self._spice_names()):
+            if not junctions:
+                continue
+            attributes = expanded.edges[a, b, key]
+            expanded.remove_edge(a, b, key)
+            nodes = [a, *map(_InternalNode, junctions), b]
+            for node, name in zip(nodes[1:], junctions):
+                expanded.add_node(node, is_hidden=True, spice_name=name)
+            for start, end, element in zip(nodes, nodes[1:], elements):
+                expanded.add_edge(start, end, key, **{**attributes, "elements": [element]})
+        return expanded
+
+    def compile_body(self) -> NetlistBody:
+        """Compile the present state of the circuit. Later edits do not change the body."""
+        names = self._spice_names()
         directives, outputs = _render_directives(self._spice_directives, names)
         lines = ["* Generated Circuit", *directives]
-        for a, b, key, data in self.G.edges(keys=True, data=True):
-            if data.get("is_device_link"):
-                continue
-            start, elements = names[a], data["elements"]
-            for i, element in enumerate(elements, 1):
-                end = names[b] if i == len(elements) else f"_INT_{names[a]}_{names[b]}_{key}_step{i}"
+        for a, b, _, elements, junctions in self._branches(names):
+            nodes = [names[a], *junctions, names[b]]
+            for start, end, element in zip(nodes, nodes[1:], elements):
                 if isinstance(element, BehavioralSource) and callable(element.equation):
                     renderer, element = element.equation, copy(element)
                     element.equation = validate_non_empty_string(renderer(names), "equation")
                 lines.append(element.to_spice(start, end))
-                start = end
         for _, data in self.G.nodes(data=True):
             if data.get("is_device"):
                 lines.append(data["device_obj"].to_spice([names[node] for node in data["ordered_nodes"]]))

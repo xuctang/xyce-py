@@ -33,6 +33,32 @@ def test_series_elements_join_through_nodes_of_their_own(count):
     assert len(graph.G.edges) == 2
 
 
+def test_expanded_graph_shows_every_junction_of_the_netlist():
+    graph = series(3)
+    graph.add_node("_INT_N_1_0_0_step1")
+    graph.add_branch("out", "gnd", [Capacitor("c", "1u")])
+    graph.add_device(BJT("q", "QMOD"), ("out", "gnd", "gnd"))
+    graph.G.graph["title"] = "chain"
+    graph.G.nodes["out"]["position"] = (1, 2)
+    before = graph.compile_body(), list(graph.G.nodes), graph.G.number_of_edges()
+    expanded = graph.expanded_graph()
+    assert type(expanded) is type(graph.G) and expanded.graph == {"title": "chain"}
+    assert expanded.nodes["out"]["position"] == (1, 2)
+    hidden = {node: data["spice_name"] for node, data in expanded.nodes(data=True) if data.get("is_hidden")}
+    assert len(hidden) == 2 and set(expanded) - set(hidden) == set(graph.G)
+    names = {**before[0].user_to_spice_node, **hidden}
+    branches = {data["elements"][0].name: (names[a], names[b], len(data["elements"]))
+                for a, b, data in expanded.edges(data=True) if "elements" in data}
+    lines = {line.split()[0][2:]: (*line.split()[1:3], 1) for line in before[0].lines[1:-1]}
+    assert branches == lines
+    assert sum("is_device_link" in data for *_, data in expanded.edges(data=True)) == 3
+    with pytest.raises(ValueError):
+        graph.add_node(next(iter(hidden)))
+    expanded.nodes["out"]["position"] = None
+    assert (graph.compile_body(), list(graph.G.nodes), graph.G.number_of_edges()) == before
+    assert graph.G.nodes["out"]["position"] == (1, 2)
+
+
 def test_mapping_keys_preserve_integer_string_and_native_looking_node_names():
     graph = series(1)
     for i, node in enumerate([1, "1", "N_1"]):
