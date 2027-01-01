@@ -8,7 +8,6 @@ import pytest
 
 from xyce_py.cli import main
 
-
 DECK = "# title\nopen('wave.csv', 'w').write('V(1),I(V1)\\n1,2\\n')\nopen('notes', 'w').write('text')\nopen('circuit.cir.mt1', 'w').write('P = 1')\n"
 
 

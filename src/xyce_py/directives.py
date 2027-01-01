@@ -71,7 +71,7 @@ class ParameterDirective:
 
 @dataclass(frozen=True)
 class OptionsDirective:
-    """The options of one Xyce package."""
+    """The options of one Xyce package. Options that you do not set, such as GMIN, keep the default of Xyce."""
 
     package: str
     values: Mapping[str, DirectiveValue]

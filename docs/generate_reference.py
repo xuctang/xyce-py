@@ -21,7 +21,7 @@ def signature(obj):
 
 
 def render():
-    lines = ["# Public API", "", "Import these names from `xyce_py`. See the [migration guide](migration.md) for 1.x replacements.", ""]
+    lines = ["# Public API", "", "Import these names from `xyce_py`.", ""]
     for name in xyce_py.__all__:
         obj = getattr(xyce_py, name)
         lines.extend([f"### `{name}`", "", f"`{name}{signature(obj)}`", ""])

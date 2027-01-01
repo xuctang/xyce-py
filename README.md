@@ -1,13 +1,24 @@
 # xyce-py
 
-Build a circuit in Python, run [Sandia Xyce](https://xyce.sandia.gov/), and inspect a pandas waveform table. You can also run an existing deck in place or submit exact netlist text with named output files.
+Build a circuit in Python, run [Sandia Xyce](https://xyce.sandia.gov/), and read the results as pandas tables. You can also run existing netlists, unchanged or once per set of parameters.
+
+| You have | Use | You get |
+| --- | --- | --- |
+| A circuit, without a solver | `graph.compile_body()` | Netlist lines and the names of the nodes |
+| A circuit and a `.OP`, `.TRAN`, `.AC`, `.DC` or `.NOISE` analysis | `graph.simulate(".TRAN 1u 1m")` | Waveforms, measurements and voltages by node |
+| A circuit and any other analysis | `graph.compile_body().to_project([...])` | A project, as in the next row |
+| The text of a netlist | `XyceProject(text, outputs).run()` | The declared tables, texts and measurements |
+| A project and sets of parameters | `project.sweep(points)` | One result or error per set, in order |
+| A file to run where it is | `run_xyce(["model.cir"], cwd=folder)` | Exit code, logs and time |
+| A file and a shell | `xyce-py run model.cir` | A summary as JSON |
 
 ## Install
 
-Use Python 3.11 or newer. These examples use the 2.x API.
+```bash
+python -m pip install "xyce-py>=2,<3"
+```
 
-- From the `v2` checkout, run `python -m pip install .` at the repository root. The local guides are in `docs/` and the notebooks in `examples/`.
-- For a published 2.x release, run `python -m pip install "xyce-py>=2,<3"`. See the [2.0 migration guide](https://github.com/xuctang/xyce-py/blob/v2.0.0/docs/migration.md) for interface changes.
+Use Python 3.11 or newer. Wheels exist for Linux (x86-64, ARM), macOS (Apple silicon, Intel) and Windows (x86-64). Elsewhere, and for `python -m pip install .` in a checkout, pip builds the package with [Rust](https://rustup.rs/) 1.101 or newer. The [changelog](https://github.com/xuctang/xyce-py/blob/v2.0.0/CHANGELOG.md) lists what replaces the 1.x interface.
 
 ## Quick Start
 
@@ -76,15 +87,21 @@ Results use the node keys of your circuit. `translated_waveforms()` puts them in
 
 ## Other analyses and steps
 
-`simulate` takes a `.OP`, `.TRAN`, `.AC`, `.DC` or `.NOISE` statement. For any other analysis use `g.compile_body().to_project([...])` with native text. Its `run` and `sweep` return the same kind of result. `add_directive` adds to the circuit, and `directives` belongs to one run.
+Functions in `print_vars` and `directives` receive the SPICE name of every node, so `n['out']` names your node `"out"`. Plain text uses SPICE names directly.
 
-With several steps, select one by its number, for example `result.measurements(step=2)`. A continuous measurement such as `TRAN_CONT` named `Edge` has a report of its own, and `result.outputs["edge"][0]` lists all its crossings in file order.
+`simulate` writes one analysis. For any other, such as `.HB`, or for `.STEP`, pass the native lines to `g.compile_body().to_project([...])`. Its `run` and `sweep` return the same kind of result. `add_directive` adds to the circuit, and `directives` belongs to one run.
+
+With several steps, select one by its number, for example `result.measurements(step=2)`. A continuous measurement such as `TRAN_CONT` named `Edge` has a report of its own, and `result.outputs["edge"][0]` lists all its crossings in file order. A Fourier measurement (`FOUR`) has no single value. Its `value_text` is the table.
+
+Xyce owns all defaults, including GMIN. To set one, use for example `OptionsDirective("DEVICE", {"GMIN": "1e-8"})`. Xyce also decides whether the circuit can be solved. `g.validate_connectivity()` only reports parts that no element connects.
 
 ## Files and failures
 
 A run uses a private temporary directory and removes it after loading the declared outputs. Pass `run_dir="runs/a"` to keep every file. The directory must be new or empty, so files of two runs never mix. A failed run keeps its files in either case. Inspect `XyceRunError.run_dir`, `stdout` and `stderr`.
 
-## Existing files and advanced analyses
+A timeout or Ctrl-C stops Xyce together with the processes that it started.
+
+## Native netlists and sweeps
 
 A project runs exact netlist text. A sweep runs it once per parameter mapping and yields the outcomes in order.
 
@@ -100,14 +117,21 @@ R2 out 0 1000
 .PRINT DC FORMAT=CSV FILE=v.csv V(out)
 .END
 """, [OutputSpec("v", "v.csv")])
-for run in project.sweep([{"RTOP": 1000}, {"RTOP": 3000}], max_workers=2):
-    print(run.parameters, run.result.outputs["v"].iloc[0, 0])
+with project.sweep([{"RTOP": 1000}, {"RTOP": 3000}], max_workers=2) as runs:
+    for run in runs:
+        print(run.parameters, run.result.outputs["v"].iloc[0, 0])
 ```
 
-The values of a point replace top-level `.PARAM` and `.GLOBAL_PARAM` definitions of the same name, also in included files. Parameters inside a subcircuit keep their scope.
+The values of a point replace top-level `.PARAM` and `.GLOBAL_PARAM` definitions of the same name, also in included files. Parameters inside a subcircuit keep their scope. `points` is any iterable, so a grid comes from `itertools.product` and a random study from your own generator. Points are independent. Where each solution should start from the previous one, use one native `.DC DATA` analysis.
 
-Use `run_xyce(["physical.cir"], cwd=stage_dir)` to run a file where it is, with its name, relative includes and working directory. Inspect the return code before using partial files. A project runs its text as `circuit.cir` in the run directory, so give includes as absolute paths. Raw netlists can write files beyond the declared outputs. Use trusted decks.
+To end a sweep early, leave the `with` block or call `runs.close()`, which lets the running points finish, or call `runs.stop()`, which stops them at once. An error in the block stops them too.
 
-From the shell, run `xyce-py run model.cir --csv-output waves wave.csv` for a deck that prints to wave.csv. Use `xyce-py run --help` for text and optional output flags.
+A project runs its text as `circuit.cir` in the run directory, so give includes as absolute paths. `run_xyce` runs a file with its own name, relative includes and working directory. Check the return code before using partial files. A netlist can write files beyond the declared outputs, so use netlists that you trust.
 
-[Examples](https://github.com/xuctang/xyce-py/blob/v2.0.0/examples/README.md) · [API reference](https://github.com/xuctang/xyce-py/blob/v2.0.0/docs/api-reference.md) · [Analysis choices](https://github.com/xuctang/xyce-py/blob/v2.0.0/docs/capability-matrix.md) · [Migration](https://github.com/xuctang/xyce-py/blob/v2.0.0/docs/migration.md) · [Contributing](https://github.com/xuctang/xyce-py/blob/v2.0.0/CONTRIBUTING.md)
+From the shell, run `xyce-py run model.cir --csv-output waves wave.csv` for a netlist that prints to wave.csv. `xyce-py run --help` shows the options for text, measurements and optional files.
+
+## More
+
+- [API reference](https://github.com/xuctang/xyce-py/blob/v2.0.0/docs/api-reference.md)
+- Notebooks, which check their own results: [graph quick start](https://github.com/xuctang/xyce-py/blob/v2.0.0/examples/01_circuitgraph_quickstart.ipynb), [continuation with native text](https://github.com/xuctang/xyce-py/blob/v2.0.0/examples/02_native_continuation.ipynb), [design sweeps](https://github.com/xuctang/xyce-py/blob/v2.0.0/examples/03_sweeps_for_design_analysis.ipynb)
+- [Contributing](https://github.com/xuctang/xyce-py/blob/v2.0.0/CONTRIBUTING.md)

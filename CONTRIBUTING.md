@@ -1,36 +1,16 @@
 # Contributing
 
-Thank you for improving `xyce-py`.
-
-## Development Setup
+Development needs Python 3.11 or newer and [Rust](https://rustup.rs/). The integration tests also need [Xyce](https://xyce.sandia.gov/downloads/executables/) on PATH.
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install --upgrade pip
-python -m pip install -e '.[test,quality]'
+python -m venv .venv && source .venv/bin/activate
+python -m pip install -e ".[test,quality]"   # again after a change in crates/
+python -m pytest                             # without Xyce
+python -m pytest -m xyce
+cargo test -p xyce
+cargo clippy --workspace --all-targets
+python -m ruff check . && python -m mypy src/xyce_py
+python docs/generate_reference.py            # after a change of the public interface
 ```
 
-## Checks
-
-Run the relevant checks before opening a pull request:
-
-```bash
-pytest tests/unit
-pytest tests/property
-pytest -m xyce tests/integration
-# In an environment installed from a wheel or sdist
-pytest -m packaging tests/packaging
-python -m mypy src/xyce_py
-python -m ruff check src tests
-```
-
-Real-Xyce integration tests require a local Sandia Xyce executable and are marked
-with `@pytest.mark.xyce`. Explicit selection requires Xyce. Regenerate the API reference with `python docs/generate_reference.py` after an editable install.
-
-## Contribution Rules
-
-- Keep Xyce as the simulator; do not reimplement Xyce parsing or solving in this package.
-- Preserve fail-fast validation for package-owned Python contracts.
-- Do not add hidden defaults, fallback behavior, or guessed circuit semantics.
-- Keep runtime dependencies in `pyproject.toml`; use constraints files only for documented reproducibility cases.
+Xyce stays the only parser of its netlist language. Checks in this package cover what Python adds, and never guess circuit semantics or hide an error behind a default.

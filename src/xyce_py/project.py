@@ -146,6 +146,7 @@ class XyceProjectResult:
 
         AC and noise voltages are complex. ``networkx.set_node_attributes`` puts them on a graph.
         """
+        # Currents stay in the table. Their labels do not identify the branch of every element.
         frame = self.outputs[name]
         values = frame.iloc[index(row)].tolist()
         names = {native: node for native, node in self.project.node_names.items() if native != "0"}
@@ -274,6 +275,7 @@ class XyceProject:
         same name, also in included files. Parameters inside a subcircuit keep their scope.
         At most ``max_workers`` points are in flight, and points are consumed as needed.
         Point ``i`` uses the directory ``run_dir/i``, where ``run_dir`` must be new or empty.
+        Random samples come from the caller, whose study owns the distribution and the seed.
 
         A solver failure becomes the outcome of its point. Input, configuration and solver
         discovery errors propagate. See `XyceSweep` for ending a sweep early.

@@ -4,21 +4,39 @@ All notable public changes to `xyce-py` are documented here.
 
 ## 2.0.0 (unreleased)
 
-See [Migrating from 1.x](docs/migration.md) for API replacements and numerical settings.
+- Running Xyce and reading its files is now compiled Rust code. Wheels exist for Linux, macOS and Windows. Python 3.11 or newer is required.
+- Every run of a circuit returns voltages and labels by the node keys of the circuit.
+- A run uses a private directory that is removed after loading, or keeps its files in a new or empty `run_dir`. A failed run always keeps its files.
+- A timeout, Ctrl-C or a stopped sweep also ends the processes that the solver started.
+- A sweep runs several points at a time. The values of a point win over those of the netlist, also in included files.
+- Measurements declare their own report. Results hold the records of every step, repeated continuous events and Fourier tables.
+- `simulate` also runs `.NOISE`, and takes `precision` for waveform digits. Sources accept native expressions.
+- The CSV reader accepts differential, AC and repeated labels. It refuses malformed or cut rows, and all columns are `float64`.
+- The compiler no longer sets GMIN. Xyce decides, unless the model sets it. Repeated parameters, options and measurements are left to Xyce as well.
 
-- Bind graph references explicitly. Every run of a circuit returns voltages and labels by node key. Replace inplace updates with node_voltages.
-- Use run_xyce for caller-managed decks. Projects and simulations collect named outputs before cleanup and preserve diagnostics on failure. A run uses a private directory that is removed after loading, or keeps its files in a new or empty run_dir.
-- Parse differential and AC voltage headers, and check waveform widths.
-- Leave GMIN to Xyce unless supplied by the model. To reproduce the previous graph setting, add OptionsDirective("DEVICE", {"GMIN": "1e-8"}).
-- Sweep independent parameter mappings with project.sweep and optional bounded concurrency. A point replaces the value of the deck, also in included files. Supply sampled points from the caller.
-- Read process wall time as `elapsed_sec` in Python and CLI JSON.
-- Consolidate feature builders, preprocessing adapters and legacy signatures. Python 3.11 or newer is required.
-- Measure directives belong to a run or a circuit and declare their own report. Results hold the records of every step, including repeated continuous events.
-- Run .NOISE with `simulate` like the other analyses.
-- Use `precision` on graph simulations for waveform digits. DC sources accept native expressions. Numeric scalars render consistently across circuit and parameter declarations.
-- Call `validate_connectivity()` for a structural check. Native connections may complete the circuit.
-- Give each managed print a separate destination. Use a native directive for non-CSV formats. Waveform loading rejects malformed numeric data.
-- Leave repeated parameters, options and measurements to Xyce.
+### Replacements for the 1.x interface
+
+| 1.x | 2.0 |
+| --- | --- |
+| `simulate_op`, `simulate_transient`, `simulate_ac`, `simulate_dc` | `graph.simulate(".OP")`, or a `.TRAN`, `.AC`, `.DC` or `.NOISE` statement |
+| `inplace=True` | `networkx.set_node_attributes(graph.G, result.node_voltages(), "solved_voltage")` |
+| `NetlistCompiler` | `graph.compile_body()`, then `to_project(...)` |
+| `add_model`, `add_options`, `add_subcircuit`, `RawDirective` | `graph.add_directive(text)` |
+| `add_parameter`, `add_measurement` | `graph.add_directive(ParameterDirective(...))` or `MeasureDirective(...)` |
+| `solver_params` | `OptionsDirective`, in the circuit or in `directives` of one run |
+| The built-in GMIN | `OptionsDirective("DEVICE", {"GMIN": "1e-8"})` |
+| Third argument of a source, `transient_expr` | `VoltageSource("s", 0, ac=1)`, `VoltageSource("s", 0, transient="SIN(0 1 1k)")` |
+| `output_format` | Always CSV. For other formats use native text and an `OutputSpec` |
+| `read_measurements` | `result.measurements()`, or `parse_measurement_records(text)` |
+| `run_xyce_netlist`, `XyceExecutionResult` | `XyceProject(text, outputs).run()` |
+| `XyceWorkflowSpec`, `XyceWorkflowResult`, `XyceWorkflowError` | `run_xyce(args, cwd=folder)`, which returns any exit code as a result |
+| `XyceOutputSpec`, `XyceReportSpec` | `OutputSpec`, `PrintDirective`, `MeasureDirective` |
+| `XyceFeatureConfig` and the analysis, model and device specs | Native text or circuit elements |
+| `base_out_dir`, `run_name`, `target_dir`, `keep_run_dir` | `run_dir` |
+| `solve_time_sec` | `elapsed_sec` |
+| `SweepParameter`, `SweepPoint` and sweep objects | `project.sweep(points)`, with `run.index` and `run.parameters` |
+| Monte Carlo and distribution classes | Points from your own random generator. To repeat a 1.x study exactly, reuse its saved points, or `random.Random` with the same seed and order |
+| XDM and ADMS adapters | The tools themselves, before the run |
 
 ## 1.0.1 - 2026-07-07
 

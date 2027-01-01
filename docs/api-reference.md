@@ -1,6 +1,6 @@
 # Public API
 
-Import these names from `xyce_py`. See the [migration guide](migration.md) for 1.x replacements.
+Import these names from `xyce_py`.
 
 ### `BJT`
 
@@ -162,7 +162,7 @@ Obtain it from CircuitGraph.compile_body().
 
 `OptionsDirective(package, values)`
 
-The options of one Xyce package.
+The options of one Xyce package. Options that you do not set, such as GMIN, keep the default of Xyce.
 
 - `OptionsDirective.to_spice()`
 
@@ -284,6 +284,7 @@ supplies it.
   same name, also in included files. Parameters inside a subcircuit keep their scope.
   At most ``max_workers`` points are in flight, and points are consumed as needed.
   Point ``i`` uses the directory ``run_dir/i``, where ``run_dir`` must be new or empty.
+  Random samples come from the caller, whose study owns the distribution and the seed.
 
   A solver failure becomes the outcome of its point. Input, configuration and solver
   discovery errors propagate. See `XyceSweep` for ending a sweep early.

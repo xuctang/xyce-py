@@ -8,19 +8,21 @@ from tests.readme_helpers import extract_python_snippet
 pytestmark = pytest.mark.xyce
 
 
-def test_run_with_xyce_readme_snippet_executes():
+def run(section):
     namespace = {"__name__": "__main__"}
+    exec(extract_python_snippet(section), namespace)
+    return namespace
 
-    exec(extract_python_snippet("Run with Xyce"), namespace)
 
-    assert "result" in namespace
-    assert len(namespace["result"].waveforms) == 1
+def test_operating_point_example():
+    assert len(run("Run with Xyce")["result"].waveforms) == 1
+
 
 def test_delayed_pulse_example():
-    namespace = {}
-    exec(extract_python_snippet("Transient response"), namespace)
-    result = namespace["result"]
-    assert result.measurements()["PEAK"].value == pytest.approx(
-        result.waveforms.iloc[:, 1].max(), rel=1e-5
-    )
-    assert result.run_dir is None
+    result = run("Transient response")["result"]
+    assert result.measurements()["PEAK"].value == pytest.approx(result.waveforms.iloc[:, 1].max(), rel=1e-5)
+
+
+def test_sweep_example(capsys):
+    run("Native netlists and sweeps")
+    assert capsys.readouterr().out.splitlines() == ["{'RTOP': '1000'} 5.0", "{'RTOP': '3000'} 2.5"]

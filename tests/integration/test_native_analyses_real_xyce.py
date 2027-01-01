@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-from pathlib import Path
-import re
-
 import pytest
 
 from xyce_py import OutputSpec, XyceProject
@@ -11,25 +8,14 @@ from xyce_py import OutputSpec, XyceProject
 pytestmark = pytest.mark.xyce
 
 
-def _documented_analysis_specs():
-    document = Path(__file__).resolve().parents[2] / "docs/migration.md"
-    section = document.read_text(encoding="utf-8").split("## Analysis directives\n", 1)[1]
-    snippet = re.search(r"```python\n(.*?)```", section, flags=re.DOTALL)
-    assert snippet is not None
-    namespace = {}
-    exec(compile(snippet.group(1), str(document), "exec"), namespace)
-    return namespace
-
-
-def test_documented_hb_directives_run_periodic_divider():
-    specs = _documented_analysis_specs()
+def test_harmonic_balance_of_a_divider():
     project = XyceProject("\n".join([
         "* HB divider",
         "V1 in 0 SIN(0 1 1e9)",
         "R1 in out 1000",
         "R2 out 0 1000",
-        specs["hb"],
-        specs["hb_options"],
+        ".HB 1e9",
+        ".OPTIONS HBINT NUMFREQ=5",
         ".PRINT HB_FD FORMAT=CSV FILE=hb.csv V(in) V(out)",
         ".END",
     ]), (OutputSpec("harmonics", "hb.csv"),))
@@ -45,8 +31,7 @@ def test_documented_hb_directives_run_periodic_divider():
         assert output == pytest.approx(expected / 2, abs=1e-8)
 
 
-def test_documented_step_directive_runs_every_divider_value():
-    specs = _documented_analysis_specs()
+def test_native_step_runs_every_divider_value():
     project = XyceProject("\n".join([
         "* stepped divider",
         ".PARAM RLOAD=1000",
@@ -54,7 +39,7 @@ def test_documented_step_directive_runs_every_divider_value():
         "R1 in out {RLOAD}",
         "R2 out 0 1000",
         ".OP",
-        specs["step"],
+        ".STEP RLOAD 1k 10k 1k",
         ".PRINT DC FORMAT=CSV FILE=step.csv V(out) {RLOAD}",
         ".END",
     ]), (OutputSpec("steps", "step.csv"),))
