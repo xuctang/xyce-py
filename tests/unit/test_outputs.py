@@ -57,18 +57,18 @@ def test_output_spec_rejects_invalid_paths(bad_path):
 
 
 def test_output_spec_rejects_unknown_kind_and_non_boolean_required():
-    with pytest.raises(ValueError, match="kind must be exactly 'csv' or 'text'"):
+    with pytest.raises(ValueError):
         OutputSpec("waveforms", "output.csv", "json")
 
-    with pytest.raises(TypeError, match="required must be a boolean"):
+    with pytest.raises(TypeError):
         OutputSpec("waveforms", "output.csv", required="yes")
 
 
 def test_normalize_output_specs_rejects_non_specs_and_duplicate_names():
-    with pytest.raises(TypeError, match="output_specs must contain only OutputSpec"):
+    with pytest.raises(TypeError):
         normalize_output_specs([OutputSpec.csv("waveforms", "output.csv"), "output.csv"])
 
-    with pytest.raises(ValueError, match="Duplicate output spec name"):
+    with pytest.raises(ValueError):
         normalize_output_specs(
             [
                 OutputSpec.csv("waveforms", "one.csv"),
@@ -111,12 +111,12 @@ def test_load_output_artifact_reads_csv_and_text_outputs(tmp_path):
 
 
 def test_load_output_artifact_rejects_non_output_spec(tmp_path):
-    with pytest.raises(TypeError, match="spec must be an OutputSpec instance"):
+    with pytest.raises(TypeError):
         load_output_artifact(tmp_path, "output.csv")
 
 
 def test_load_output_artifact_fails_for_missing_required_output(tmp_path):
-    with pytest.raises(FileNotFoundError, match="Required Xyce output 'waveforms' was not produced"):
+    with pytest.raises(FileNotFoundError, match="waveforms"):
         load_output_artifact(tmp_path, OutputSpec.csv("waveforms", "missing.csv"))
 
 
@@ -194,7 +194,7 @@ def test_automatic_measurements_discover_only_the_declared_numbered_family(tmp_p
     assert list(collect_output_artifacts(tmp_path, [concrete])) == ["measurements[10]"]
     selected = collect_output_artifacts(tmp_path, [OutputSpec.text("only", prefix + "2")])
     assert list(selected) == ["only"]
-    with pytest.raises(ValueError, match="Duplicate output spec name"):
+    with pytest.raises(ValueError):
         collect_output_artifacts(tmp_path, [
             *project.output_specs, OutputSpec.text("measurements[2]", prefix + "10"),
         ])

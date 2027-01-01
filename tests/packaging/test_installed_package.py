@@ -23,7 +23,7 @@ def test_installed_distribution():
     assert module.with_name("py.typed").is_file()
     assert all(hasattr(xyce_py, name) for name in xyce_py.__all__)
     command = Path(sys.executable).with_name("xyce-py.exe" if sys.platform == "win32" else "xyce-py")
-    assert "run" in subprocess.check_output([str(command), "--help"], text=True)
+    subprocess.run([str(command), "run", "--help"], check=True)
 
 
 def test_installed_quick_start():

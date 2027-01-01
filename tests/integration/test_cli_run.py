@@ -62,7 +62,7 @@ R2 2 0 1000
 
     repeated = subprocess.run(completed.args, capture_output=True, text=True)
     assert repeated.returncode == 1
-    assert "Run target already exists" in repeated.stderr
+    assert payload["run_dir"] in repeated.stderr
     assert "Traceback" not in repeated.stderr
 
 
