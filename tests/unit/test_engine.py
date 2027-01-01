@@ -162,13 +162,14 @@ def test_keyboard_interrupt_cleans_up_and_propagates(monkeypatch, tmp_path):
         run_xyce(["-c", "import time; time.sleep(10)"], xyce_path=sys.executable, cwd=tmp_path)
 
 
-def test_timeout_stops_descendants_even_after_parent_exits(tmp_path):
+def test_timeout_stops_descendants_even_after_parent_exits(tmp_path, wait_for_solver_exit):
     marker = tmp_path / "child-survived"
     child = "import pathlib,time; time.sleep(0.8); pathlib.Path(" + repr(str(marker)) + ").write_text('alive')"
     parent = "import subprocess,sys; subprocess.Popen([sys.executable, '-c', " + repr(child) + "]); print('parent-exit', flush=True)"
     with pytest.raises(XyceRunError) as caught:
         run_xyce(["-c", parent], xyce_path=sys.executable, cwd=tmp_path, timeout=0.2)
     assert "parent-exit" in caught.value.stdout
+    wait_for_solver_exit()
     assert not marker.exists()
 
 
@@ -187,7 +188,7 @@ def test_timeout_does_not_wait_for_inherited_pipes_again(monkeypatch):
 
 
 @pytest.mark.parametrize("failure", [KeyboardInterrupt, OSError])
-def test_interrupt_stops_descendants(monkeypatch, tmp_path, failure):
+def test_interrupt_stops_descendants(monkeypatch, tmp_path, failure, wait_for_solver_exit):
     import xyce_py.engine as engine
 
     marker = tmp_path / "started"
@@ -211,6 +212,7 @@ def test_interrupt_stops_descendants(monkeypatch, tmp_path, failure):
     monkeypatch.setattr(engine.subprocess.Popen, "communicate", communicate)
     with pytest.raises(failure):
         run_xyce(["-c", parent], xyce_path=sys.executable, cwd=tmp_path)
+    wait_for_solver_exit()
     assert not survivor.exists()
 
 

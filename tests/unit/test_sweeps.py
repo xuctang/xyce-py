@@ -33,11 +33,16 @@ def test_product_runs_in_declared_order_without_eager_execution(monkeypatch):
 @pytest.mark.parametrize("workers", [1, 3])
 def test_ordered_results_preserve_failures_and_original_parameters(monkeypatch, tmp_path, workers):
     error = XyceRunError("solver failure", returncode=1)
+    completed = []
+    finished = [threading.Event() for _ in range(3)]
     def run(self, **kwargs):
         index = int(self.name.rsplit("_", 1)[1])
-        time.sleep((3 - index) * 0.005)
+        if workers > 1 and index < 2:
+            assert finished[index + 1].wait(3), "later point did not complete"
         assert kwargs == dict(xyce_path="solver", base_out_dir=tmp_path,
                               run_name=f"batch_{index:04d}", keep_run_dir=False, timeout=2.5)
+        completed.append(index)
+        finished[index].set()
         if index == 1:
             raise error
         return self
@@ -46,6 +51,7 @@ def test_ordered_results_preserve_failures_and_original_parameters(monkeypatch, 
     result = XyceParameterSweep(XyceProject("divider", NETLIST), points).run(
         xyce_path="solver", base_out_dir=tmp_path, run_name="batch",
         keep_run_dirs=False, timeout=2.5, max_workers=workers)
+    assert completed == ([0, 1, 2] if workers == 1 else [2, 1, 0])
     assert [outcome.index for outcome in result.runs] == [0, 1, 2]
     assert result.run(1).error.returncode == 1
     with pytest.raises(XyceRunError) as caught:
@@ -271,7 +277,7 @@ def test_failed_points_detach_frames_and_preserve_evidence(tmp_path, workers):
 
 
 @pytest.mark.parametrize("interrupt_at", ["input", "consumer"])
-def test_interrupt_stops_active_parallel_solvers_and_descendants(tmp_path, interrupt_at):
+def test_interrupt_stops_active_parallel_solvers_and_descendants(tmp_path, interrupt_at, wait_for_solver_exit):
     import sys
 
     child = ('import pathlib,time; pathlib.Path("started").touch(); '
@@ -305,5 +311,6 @@ def test_interrupt_stops_active_parallel_solvers_and_descendants(tmp_path, inter
             runs.throw(KeyboardInterrupt())
         else:
             next(runs)
+    wait_for_solver_exit()
     assert len(list(tmp_path.glob("*/circuit.cir"))) == 2
     assert not list(tmp_path.glob("*/finished"))

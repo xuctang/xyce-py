@@ -1,7 +1,35 @@
 import os
+import subprocess
 import sys
+import threading
 
 import pytest
+
+
+@pytest.fixture
+def wait_for_solver_exit(monkeypatch):
+    """Retain pipe readers so tests can observe exit of all inheriting children."""
+    readers = []
+    original_init = subprocess.Popen.__init__
+
+    def start(process, *args, **kwargs):
+        original_init(process, *args, **kwargs)
+        if process.stdout is not None:
+            readers.append(os.fdopen(os.dup(process.stdout.fileno()), "rb", buffering=0))
+
+    monkeypatch.setattr(subprocess.Popen, "__init__", start)
+
+    def wait():
+        for reader in readers:
+            # Read only after communicate has finished, so no logs are stolen.
+            drained = threading.Thread(target=reader.read, daemon=True)
+            drained.start()
+            drained.join(3)
+            assert not drained.is_alive(), "solver descendants still hold stdout open"
+
+    yield wait
+    for reader in readers:
+        reader.close()
 
 
 @pytest.fixture
