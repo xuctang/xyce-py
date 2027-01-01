@@ -534,6 +534,12 @@ mod _native {
             .collect())
     }
 
+    /// The report of a measurement without its step number, if its analysis has one.
+    #[pyfunction]
+    fn report_path(analysis: &str, measurement: &str) -> Option<String> {
+        xyce::report_path(analysis, measurement)
+    }
+
     /// Raise `ValueError` unless the path names a file inside a run directory.
     #[pyfunction]
     fn check_output_path(path: &str) -> PyResult<()> {

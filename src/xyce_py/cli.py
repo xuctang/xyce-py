@@ -62,7 +62,7 @@ def _build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     try:
-        project = XyceProject(args.netlist.read_text(encoding="utf-8"), tuple(
+        project = XyceProject(args.netlist.read_bytes().decode("utf-8"), tuple(
             OutputSpec(name, path, kind, required)
             for option, (kind, required) in _OUTPUT_OPTIONS.items()
             for name, path in getattr(args, option)

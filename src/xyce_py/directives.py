@@ -6,16 +6,13 @@ from numbers import Real
 import re
 from typing import Literal, Union
 
-from ._native import check_output_path
+from ._native import check_output_path, report_path
 from ._spice import format_spice_value, owned_items
 from ._spice import validate_spice_identifier as _validate_spice_identifier
 from ._spice import validate_non_empty_string as _validate_non_empty_string
 
 DirectiveValue = Union[str, int, float, Real]
 OutputKind = Literal["csv", "text", "measurements"]
-
-# Xyce writes the measurements of step i to circuit.cir.<suffix>i. FFT measurements join the transient report.
-_REPORT_SUFFIXES = {"TRAN": "mt", "TR": "mt", "FFT": "mt", "AC": "ma", "NOISE": "ma", "DC": "ms"}
 
 
 def _normalize_analysis(analysis: object) -> str:
@@ -171,11 +168,11 @@ class MeasureDirective:
 
     def __post_init__(self) -> None:
         analysis = _normalize_analysis(self.analysis)
-        if analysis.removesuffix("_CONT") not in _REPORT_SUFFIXES:
-            raise ValueError(f"analysis must be one of {', '.join(_REPORT_SUFFIXES)} or a _CONT mode. "
-                             "For other measurements use native text and an OutputSpec.")
         object.__setattr__(self, "analysis", analysis)
         _validate_spice_identifier(self.name, "name")
+        if report_path(analysis, self.name) is None:
+            raise ValueError("analysis must be TRAN, AC, DC, NOISE, FFT or a _CONT mode. "
+                             "For other measurements use native text and an OutputSpec.")
         _validate_non_empty_string(self.expression, "expression")
 
     def to_spice(self) -> str:
@@ -183,12 +180,8 @@ class MeasureDirective:
 
     def output_spec(self) -> OutputSpec:
         """Return the report that holds this measurement."""
-        family = self.analysis.removesuffix("_CONT")
-        suffix = _REPORT_SUFFIXES[family]
-        if family == self.analysis:
-            return OutputSpec("measurements", f"circuit.cir.{suffix}", "measurements")
-        name = self.name.lower()
-        return OutputSpec(name, f"circuit.cir_{name}.{suffix}", "measurements")
+        name = self.name.lower() if self.analysis.endswith("_CONT") else "measurements"
+        return OutputSpec(name, report_path(self.analysis, self.name) or "", "measurements")
 
 
 _ASSIGNMENT = re.compile(r"(?:^|[\s,])([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)")

@@ -27,6 +27,13 @@ def test_run_prints_a_summary_of_the_declared_outputs(python_solver, tmp_path):
     assert not summary["outputs"]["a"]["exists"] and not summary["outputs"]["b"]["exists"]
 
 
+def test_the_deck_is_run_byte_for_byte(python_solver, tmp_path, capsys):
+    deck = "# é\r\npass\r\n# last line".encode()
+    (tmp_path / "deck.cir").write_bytes(deck)
+    assert main(["run", str(tmp_path / "deck.cir"), "--xyce-path", python_solver, "--run-dir", str(tmp_path / "run")]) == 0
+    assert (tmp_path / "run" / "circuit.cir").read_bytes() == deck
+
+
 @pytest.mark.parametrize(("statement", "code"), [("import sys; sys.exit(7)", 7), ("pass", 1)])
 def test_failure_returns_the_solver_code_and_names_the_directory(python_solver, tmp_path, capsys, statement, code):
     (tmp_path / "deck.cir").write_text(f"# title\n{statement}\n")

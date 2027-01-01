@@ -110,5 +110,8 @@ def node_voltage_columns(
 ) -> list[tuple[int, int | None] | None]:
     """The real and, if there is one, the imaginary column of each node."""
 
+def report_path(analysis: str, measurement: str) -> str | None:
+    """The report of a measurement without its step number, if its analysis has one."""
+
 def check_output_path(path: str) -> None:
     """Raise ValueError unless the path names a file inside a run directory."""

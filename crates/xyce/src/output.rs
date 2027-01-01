@@ -108,6 +108,25 @@ impl OutputSpec {
     }
 }
 
+/// The path, without the step number, of the report that holds a measurement.
+///
+/// `analysis` is the word after `.MEASURE` in capitals. A continuous measurement
+/// has a report of its own. FFT measurements join the transient report.
+pub fn report_path(analysis: &str, measurement: &str) -> Option<String> {
+    let family = analysis.strip_suffix("_CONT");
+    let suffix = match family.unwrap_or(analysis) {
+        "TRAN" | "TR" | "FFT" => "mt",
+        "AC" | "NOISE" => "ma",
+        "DC" => "ms",
+        _ => return None,
+    };
+    let own = family.map(|_| format!("_{}", measurement.to_ascii_lowercase()));
+    Some(format!(
+        "{NETLIST_NAME}{}.{suffix}",
+        own.unwrap_or_default()
+    ))
+}
+
 /// Refuse outputs that are the netlist of the run, and exclusive outputs that
 /// are one file.
 ///

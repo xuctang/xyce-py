@@ -36,7 +36,7 @@ pub use error::{
 pub use label::{LabelError, NodeVoltage, check_node_names, node_voltages, translate_labels};
 pub use locate::{find_program, find_xyce};
 pub use measurement::{Measurement, parse_measurements};
-pub use output::{Output, OutputKind, OutputSpec, check_output_path};
+pub use output::{Output, OutputKind, OutputSpec, check_output_path, report_path};
 pub use process::{Execution, Interrupt, Solver};
 pub use random::{Distribution, RandomPoints};
 pub use run::{NETLIST_NAME, Project, RunResult};
