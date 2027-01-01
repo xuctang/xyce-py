@@ -83,7 +83,7 @@ print(result.measurements()["PEAK"].value)
 
 Use `precision` for waveform digits and `MEASDGT` for measurement digits. Omitting either keeps the corresponding Xyce default. Neither setting controls the integration step. Fast edges may round to the same printed time, and a native step can restart the time axis. Keep all samples in order.
 
-Results use the node keys of your circuit. `translated_waveforms()` puts them in the column labels, and `node_voltages(row=-1)` returns the voltages of one row. `result.waveforms` keeps the labels of Xyce, and `result.project.netlist` is the solved text. Use TIME for physical time, because rows follow Xyce's adaptive grid.
+Results use the node keys of your circuit. `translated_waveforms()` puts them in the column labels, and `node_voltages(row=-1)` returns the voltages of one row. `result.waveforms` keeps the labels of Xyce, and `result.project.netlist` is the solved text. For a point of a sweep, `project.netlist_for_point(run.parameters)` is. Use TIME for physical time, because rows follow Xyce's adaptive grid.
 
 ## Other analyses and steps
 
@@ -93,7 +93,7 @@ Functions in `print_vars` and `directives` receive the SPICE name of every node,
 
 With several steps, select one by its number, for example `result.measurements(step=2)`. A continuous measurement such as `TRAN_CONT` named `Edge` has a report of its own, and `result.outputs["edge"][0]` lists all its crossings in file order. A Fourier measurement (`FOUR`) has no single value. Its `value_text` is the table.
 
-Xyce owns all defaults, including GMIN. To set one, use for example `OptionsDirective("DEVICE", {"GMIN": "1e-8"})`. Xyce also decides whether the circuit can be solved. `g.validate_connectivity()` only reports parts that no element connects.
+Xyce owns all defaults, including GMIN. To set one, use for example `OptionsDirective("DEVICE", {"GMIN": "1e-8"})`. Xyce also decides whether the circuit can be solved. `g.validate_connectivity()` only reports parts that no element connects. `g.expanded_graph()` is a copy of the topology `g.G` in which the junctions inside series branches are nodes too.
 
 ## Files and failures
 
@@ -122,13 +122,17 @@ with project.sweep([{"RTOP": 1000}, {"RTOP": 3000}], max_workers=2) as runs:
         print(run.parameters, run.result.outputs["v"].iloc[0, 0])
 ```
 
-The values of a point replace top-level `.PARAM` and `.GLOBAL_PARAM` definitions of the same name, also in included files. Parameters inside a subcircuit keep their scope. `points` is any iterable, so a grid comes from `itertools.product` and a random study from your own generator. Points are independent. Where each solution should start from the previous one, use one native `.DC DATA` analysis.
+The values of a point replace top-level `.PARAM` and `.GLOBAL_PARAM` definitions of the same name, also in included files. Parameters inside a subcircuit keep their scope. `points` is any iterable of mappings, so a grid comes from `itertools.product`. Points are independent. Where each solution should start from the previous one, use one native `.DC DATA` analysis.
 
-To end a sweep early, leave the `with` block or call `runs.close()`, which lets the running points finish, or call `runs.stop()`, which stops them at once. An error in the block stops them too.
+`random_points({"RTOP": UniformDistribution(900, 1100)}, 500, seed=1)` draws seeded uniform or normal points for a sweep. For other distributions or correlated parameters, sweep points from your own generator, for example NumPy.
+
+To solve one point again, sweep it alone with `project.sweep([run.parameters])`. `result.project` has the values of the netlist, not those of the point.
+
+To end a sweep early, leave the `with` block or call `runs.close()`, which lets the running points finish, or call `runs.stop()`, which stops them at once. An error in the block or an invalid point stops them too.
 
 A project runs its text as `circuit.cir` in the run directory, so give includes as absolute paths. `run_xyce` runs a file with its own name, relative includes and working directory. Check the return code before using partial files. A netlist can write files beyond the declared outputs, so use netlists that you trust.
 
-From the shell, run `xyce-py run model.cir --csv-output waves wave.csv` for a netlist that prints to wave.csv. `xyce-py run --help` shows the options for text, measurements and optional files.
+From the shell, run `xyce-py run model.cir --csv-output waves wave.csv` for a netlist that prints to wave.csv. Add `--run-dir runs/a` to keep the files of a successful run. `xyce-py run --help` shows the options for text, measurements and optional files.
 
 ## More
 
