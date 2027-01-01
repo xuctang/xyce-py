@@ -49,6 +49,8 @@ pub struct Solver {
     executable: PathBuf,
     /// Wall time for one process. `None` waits for it to end.
     pub timeout: Option<Duration>,
+    /// Where runs without a directory of their own write their files.
+    pub temporary: PathBuf,
     pub interrupt: Interrupt,
 }
 
@@ -79,6 +81,7 @@ impl Solver {
         Self {
             executable,
             timeout: None,
+            temporary: std::env::temp_dir(),
             interrupt: Interrupt::default(),
         }
     }

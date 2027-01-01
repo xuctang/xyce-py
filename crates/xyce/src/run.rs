@@ -73,7 +73,7 @@ impl Project {
         solver: &Solver,
         directory: Option<&Path>,
     ) -> Result<RunResult, RunError> {
-        let directory = RunDirectory::create(directory)?;
+        let directory = RunDirectory::create(directory, &solver.temporary)?;
         let deck = directory.path().join(NETLIST_NAME);
         fs::write(&deck, netlist).map_err(RunError::io(&deck))?;
         // Xyce does not create the folders of its output files.
@@ -118,13 +118,13 @@ enum RunDirectory {
 }
 
 impl RunDirectory {
-    fn create(directory: Option<&Path>) -> Result<Self, RunError> {
+    fn create(directory: Option<&Path>, temporary: &Path) -> Result<Self, RunError> {
         let Some(directory) = directory else {
             return tempfile::Builder::new()
                 .prefix("xyce-")
-                .tempdir()
+                .tempdir_in(temporary)
                 .map(Self::Temporary)
-                .map_err(RunError::io(std::env::temp_dir()));
+                .map_err(RunError::io(temporary));
         };
         create_empty(directory).map(Self::Given)
     }

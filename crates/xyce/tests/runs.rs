@@ -281,13 +281,16 @@ fn project(deck: &str, outputs: Vec<OutputSpec>) -> Project {
 
 fn outputs_are_loaded_from_a_temporary_run() {
     let waves = OutputSpec::new("waves", "sub/a.csv", OutputKind::Waveforms).unwrap();
-    let peaks = OutputSpec::new("peaks", "circuit.cir.mt0", OutputKind::Measurements).unwrap();
+    let peaks = OutputSpec::new("peaks", "circuit.cir.mt", OutputKind::Measurements).unwrap();
     let notes = OutputSpec::new("notes", "notes.txt", OutputKind::Text).unwrap();
     let absent = OutputSpec::new("absent", "b.csv", OutputKind::Waveforms).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let mut solver = solver();
+    solver.temporary = root.path().into();
     let deck = "*! write sub/a.csv A,B\\n1,2\\n\n*! write circuit.cir.mt0 M = 1\\n\n\
                 *! write circuit.cir.mt1 M = 2\\n\n*! write notes.txt text\n";
     let result = project(deck, vec![notes, waves, peaks, absent.optional()])
-        .run(&solver(), None)
+        .run(&solver, None)
         .unwrap();
     let names: Vec<_> = result.outputs.iter().map(|(name, _)| name).collect();
     assert_eq!(names, ["notes", "waves", "peaks"]);
@@ -300,7 +303,8 @@ fn outputs_are_loaded_from_a_temporary_run() {
     };
     assert_eq!(reports[&1][0].value, Some(2.0));
     assert_eq!(result.output("notes"), Some(&Output::Text("text".into())));
-    assert!(!result.execution.directory.exists());
+    assert!(result.execution.directory.starts_with(root.path()));
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
 }
 
 fn a_failed_run_keeps_its_files() {

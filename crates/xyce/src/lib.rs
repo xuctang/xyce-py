@@ -30,7 +30,7 @@ mod sweep;
 mod waveform;
 
 pub use error::{Failure, FailureCause, InvalidOutput, Malformed, OutputError, RunError};
-pub use label::{NodeVoltage, RepeatedVoltage, node_voltages, translate_label};
+pub use label::{AmbiguousLabel, NodeVoltage, RepeatedVoltage, node_voltages, translate_labels};
 pub use locate::{find_program, find_xyce};
 pub use measurement::{Measurement, parse_measurements};
 pub use output::{Output, OutputKind, OutputSpec, check_output_path};

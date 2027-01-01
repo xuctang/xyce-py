@@ -15,7 +15,7 @@ pub struct Malformed {
 /// An output that could not be loaded.
 #[derive(Debug, Error)]
 pub enum OutputError {
-    #[error("Required Xyce output {name:?} was not produced at {}", path.display())]
+    #[error("Required Xyce output '{name}' was not produced at {}", path.display())]
     Missing { name: String, path: PathBuf },
     #[error("{}: {source}", path.display())]
     Io { path: PathBuf, source: io::Error },

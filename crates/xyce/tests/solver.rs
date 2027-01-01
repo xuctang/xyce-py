@@ -42,7 +42,7 @@ fn a_sweep_point_wins_over_the_value_in_the_deck() {
 #[test]
 #[ignore = "needs Xyce"]
 fn every_step_has_its_measurements() {
-    let peak = OutputSpec::new("m", "circuit.cir.mt0", OutputKind::Measurements).unwrap();
+    let peak = OutputSpec::new("m", "circuit.cir.mt", OutputKind::Measurements).unwrap();
     let project = divider(
         ".TRAN 1u 10u\n.STEP R 1k 3k 2k\n.MEASURE TRAN top MAX V(out)\n\
          .MEASURE TRAN never WHEN V(out)=99\n.MEASURE TRAN spectrum FOUR V(out) AT=1e6",

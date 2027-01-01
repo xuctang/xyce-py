@@ -30,8 +30,7 @@ pub struct OutputSpec {
 impl OutputSpec {
     /// Declare a file that the run must write.
     ///
-    /// A measurement path that ends in the step number 0, such as
-    /// `circuit.cir.mt0`, stands for the reports of all steps.
+    /// A measurement path leaves out the step number, as in `circuit.cir.mt`.
     pub fn new(
         name: impl Into<String>,
         path: impl Into<String>,
@@ -146,24 +145,19 @@ fn read_reports(path: &Path) -> Result<BTreeMap<u64, Vec<Measurement>>, OutputEr
     Ok(reports)
 }
 
-/// The reports next to `path` that differ from it only in the step number.
+/// The reports named `path` and a step number.
 fn report_files(path: &Path) -> Result<Vec<(u64, PathBuf)>, OutputError> {
-    let family = path
-        .file_name()
-        .and_then(|name| name.to_str()?.strip_suffix('0'))
-        .filter(|prefix| !prefix.ends_with(|c: char| c.is_ascii_digit()));
-    let (Some(prefix), Some(directory)) = (family, path.parent()) else {
-        return Ok(vec![(0, path.into())]);
-    };
+    let directory = path.parent().unwrap_or(Path::new(""));
+    let report = path.file_name().and_then(|name| name.to_str());
     let unreadable = |source| OutputError::Io {
-        path: directory.into(),
+        path: path.into(),
         source,
     };
     let mut files = Vec::new();
     for entry in fs::read_dir(directory).map_err(unreadable)? {
         let entry = entry.map_err(unreadable)?;
         let name = entry.file_name();
-        let step = name.to_str().and_then(|name| name.strip_prefix(prefix));
+        let step = report.and_then(|report| name.to_str()?.strip_prefix(report));
         // Only digits: `parse` alone would take a sign.
         if let Some(step) = step.filter(|step| step.bytes().all(|byte| byte.is_ascii_digit()))
             && let Ok(step) = step.parse()
@@ -172,8 +166,7 @@ fn report_files(path: &Path) -> Result<Vec<(u64, PathBuf)>, OutputError> {
         }
     }
     if files.is_empty() {
-        // Reading it reports the missing file.
-        files.push((0, path.into()));
+        return Err(unreadable(io::ErrorKind::NotFound.into()));
     }
     Ok(files)
 }
@@ -206,7 +199,7 @@ mod tests {
         ] {
             fs::write(directory.path().join(name), format!("PEAK = {value}\n")).unwrap();
         }
-        let spec = OutputSpec::new("m", "circuit.cir.mt0", OutputKind::Measurements).unwrap();
+        let spec = OutputSpec::new("m", "circuit.cir.mt", OutputKind::Measurements).unwrap();
         let Some(Output::Measurements(reports)) = spec.load(directory.path()).unwrap() else {
             panic!("no reports")
         };
@@ -225,7 +218,7 @@ mod tests {
             OutputKind::Measurements,
             OutputKind::Text,
         ] {
-            let spec = OutputSpec::new("a", "a0", kind).unwrap();
+            let spec = OutputSpec::new("a", "a", kind).unwrap();
             assert!(matches!(
                 spec.load(directory.path()),
                 Err(OutputError::Missing { .. })

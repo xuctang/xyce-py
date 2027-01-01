@@ -69,9 +69,31 @@ impl<'a> Voltage<'a> {
     }
 }
 
-/// Replace the node names in a voltage label. `name` gives the new name of a
-/// node, if it has one. Other labels come back unchanged.
-pub fn translate_label<'n>(label: &str, name: impl Fn(&str) -> Option<&'n str>) -> String {
+/// Two different labels that the new node names make equal.
+#[derive(Debug, Error)]
+#[error("Ambiguous translated waveform label '{0}'; use the original waveforms columns")]
+pub struct AmbiguousLabel(pub String);
+
+/// Replace the node names in the voltage labels of a table. `name` gives the new
+/// name of a node, if it has one. Other labels come back unchanged.
+pub fn translate_labels<'a, 'n>(
+    labels: impl IntoIterator<Item = &'a str>,
+    name: impl Fn(&str) -> Option<&'n str>,
+) -> Result<Vec<String>, AmbiguousLabel> {
+    let mut originals = HashMap::new();
+    labels
+        .into_iter()
+        .map(|label| {
+            let translated = translate(label, &name);
+            match *originals.entry(translated.clone()).or_insert(label) == label {
+                true => Ok(translated),
+                false => Err(AmbiguousLabel(translated)),
+            }
+        })
+        .collect()
+}
+
+fn translate<'n>(label: &str, name: impl Fn(&str) -> Option<&'n str>) -> String {
     let Some(voltage) = Voltage::parse(label) else {
         return label.into();
     };
@@ -181,8 +203,17 @@ mod tests {
             ("{V(N_1)+1}", "{V(N_1)+1}"),
             ("TIME", "TIME"),
         ] {
-            assert_eq!(translate_label(label, name), expected, "{label}");
+            assert_eq!(translate(label, name), expected, "{label}");
         }
+    }
+
+    #[test]
+    fn only_different_labels_can_become_ambiguous() {
+        let name = |node: &str| matches!(node, "N_1" | "N_2").then_some("out");
+        let translate = |labels: [&'static str; 2]| translate_labels(labels, name);
+        assert_eq!(translate(["V(N_1)"; 2]).unwrap(), ["V(out)"; 2]);
+        assert!(translate(["V(N_1)", "V(N_2)"]).is_err());
+        assert!(translate(["V(out)", "V(N_2)"]).is_err());
     }
 
     #[test]

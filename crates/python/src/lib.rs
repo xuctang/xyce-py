@@ -26,9 +26,8 @@ use pyo3::{
     types::{PyDict, PyIterator, PyString, PyTuple},
 };
 use xyce::{
-    Execution, Failure, FailureCause, Interrupt, Measurement, NETLIST_NAME, NodeVoltage, Output,
-    OutputError, OutputKind, OutputSpec, Parameters, Project, RunError, RunResult, Solver,
-    Waveforms,
+    Execution, Failure, FailureCause, Interrupt, Measurement, NodeVoltage, Output, OutputError,
+    OutputKind, OutputSpec, Parameters, Project, RunError, RunResult, Solver, Waveforms,
 };
 
 create_exception!(
@@ -138,7 +137,7 @@ fn output_error(error: OutputError) -> PyErr {
     }
 }
 
-fn failure(py: Python<'_>, failure: Failure, managed: bool) -> PyResult<PyErr> {
+fn failure(py: Python<'_>, failure: Failure) -> PyResult<PyErr> {
     let error = XyceRunError::new_err(failure.to_string());
     let Failure { cause, execution } = failure;
     let returncode = match cause {
@@ -160,10 +159,6 @@ fn failure(py: Python<'_>, failure: Failure, managed: bool) -> PyResult<PyErr> {
     value.setattr("returncode", returncode)?;
     value.setattr("stdout", stdout)?;
     value.setattr("stderr", stderr)?;
-    value.setattr(
-        "netlist_path",
-        managed.then(|| directory.join(NETLIST_NAME)),
-    )?;
     value.setattr("run_dir", directory)?;
     value.setattr("elapsed_sec", elapsed)?;
     value.setattr("command", command)?;
@@ -172,9 +167,9 @@ fn failure(py: Python<'_>, failure: Failure, managed: bool) -> PyResult<PyErr> {
     Ok(error)
 }
 
-fn run_error(py: Python<'_>, error: RunError, managed: bool) -> PyErr {
+fn run_error(py: Python<'_>, error: RunError) -> PyErr {
     match error {
-        RunError::Failed(failed) => failure(py, *failed, managed).unwrap_or_else(|error| error),
+        RunError::Failed(failed) => failure(py, *failed).unwrap_or_else(|error| error),
         RunError::Io { path, source } => os_error(&path, source),
         RunError::Interrupted => PyKeyboardInterrupt::new_err(()),
     }
@@ -183,7 +178,11 @@ fn run_error(py: Python<'_>, error: RunError, managed: bool) -> PyErr {
 // Arguments
 
 /// A bare name is searched on PATH, any other path is taken as it is.
-fn solver(xyce_path: Option<&Bound<'_, PyAny>>, timeout: Option<f64>) -> PyResult<Solver> {
+fn solver(
+    py: Python<'_>,
+    xyce_path: Option<&Bound<'_, PyAny>>,
+    timeout: Option<f64>,
+) -> PyResult<Solver> {
     let timeout = timeout
         .map(Duration::try_from_secs_f64)
         .transpose()
@@ -202,6 +201,9 @@ fn solver(xyce_path: Option<&Bound<'_, PyAny>>, timeout: Option<f64>) -> PyResul
         }
     };
     solver.timeout = timeout;
+    // Python has its own setting for the place of temporary files.
+    let tempfile = py.import("tempfile")?;
+    solver.temporary = tempfile.call_method0("gettempdir")?.extract()?;
     Ok(solver)
 }
 
@@ -281,11 +283,11 @@ mod _native {
         cwd: Option<PathBuf>,
         timeout: Option<f64>,
     ) -> PyResult<NativeExecution> {
-        let solver = solver(xyce_path, timeout)?;
+        let solver = solver(py, xyce_path, timeout)?;
         let cwd = cwd.map_or_else(std::env::current_dir, Ok)?;
         interruptible(py, &solver.interrupt, || solver.execute(args, cwd))?
             .map(native_execution)
-            .map_err(|error| run_error(py, error, false))
+            .map_err(|error| run_error(py, error))
     }
 
     #[pyfunction]
@@ -299,11 +301,11 @@ mod _native {
         timeout: Option<f64>,
     ) -> PyResult<NativeResult<'py>> {
         let project = project(netlist, outputs)?;
-        let solver = solver(xyce_path, timeout)?;
+        let solver = solver(py, xyce_path, timeout)?;
         interruptible(py, &solver.interrupt, || {
             project.run(&solver, run_dir.as_deref())
         })?
-        .map_err(|error| run_error(py, error, true))
+        .map_err(|error| run_error(py, error))
         .and_then(|result| native_result(py, result))
     }
 
@@ -331,11 +333,11 @@ mod _native {
             timeout: Option<f64>,
         ) -> PyResult<Self> {
             let project = project(netlist, outputs)?;
-            let solver = solver(xyce_path, timeout)?;
+            let solver = solver(py, xyce_path, timeout)?;
             let interrupt = solver.interrupt.clone();
             let points = points.try_iter()?.unbind();
             let sweep = xyce::Sweep::new(project, solver, run_dir.as_deref(), max_workers)
-                .map_err(|error| run_error(py, error, true))?;
+                .map_err(|error| run_error(py, error))?;
             Ok(Self {
                 sweep: Some(sweep),
                 points,
@@ -362,8 +364,8 @@ mod _native {
             };
             let (result, error) = match point.result {
                 Ok(result) => (Some(native_result(py, result)?), None),
-                Err(RunError::Failed(failed)) => (None, Some(failure(py, *failed, true)?)),
-                Err(error) => return Err(run_error(py, error, true)),
+                Err(RunError::Failed(failed)) => (None, Some(failure(py, *failed)?)),
+                Err(error) => return Err(run_error(py, error)),
             };
             Ok(Some((point.index, point.parameters, result, error)))
         }
@@ -401,12 +403,12 @@ mod _native {
 
     /// The labels with the nodes in `names` renamed. Its keys are upper case.
     #[pyfunction]
-    fn translate_labels(labels: Vec<String>, names: HashMap<String, String>) -> Vec<String> {
+    fn translate_labels(
+        labels: Vec<String>,
+        names: HashMap<String, String>,
+    ) -> PyResult<Vec<String>> {
         let name = |node: &str| names.get(&node.to_uppercase()).map(String::as_str);
-        labels
-            .iter()
-            .map(|label| xyce::translate_label(label, name))
-            .collect()
+        xyce::translate_labels(labels.iter().map(String::as_str), name).map_err(value_error)
     }
 
     /// The columns with the voltage of each node: `None`, `(column, None)` or

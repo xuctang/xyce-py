@@ -11,7 +11,8 @@ from numpy.typing import NDArray
 _Path = str | PathLike[str]
 # command, working directory, return code, stdout, stderr, elapsed seconds
 _Execution = tuple[list[str], Path, int, str, str, float]
-# name, path, kind ("csv", "measurements" or "text"), required
+# name, path, kind ("csv", "measurements" or "text"), required.
+# A measurement path leaves out the step number.
 _OutputSpec = tuple[str, str, str, bool]
 # name, text, value
 _Measurement = tuple[str, str, float | None]
@@ -28,7 +29,6 @@ class XyceRunError(RuntimeError):
     stdout: str
     stderr: str
     run_dir: Path
-    netlist_path: Path | None
     elapsed_sec: float
     command: tuple[str, ...]
     cause: Exception | None
@@ -82,7 +82,10 @@ def run_project(
 def read_csv_output(csv_path: _Path) -> _Table: ...
 def parse_measurement_records(measurement_text: str) -> list[_Measurement]: ...
 def translate_labels(labels: Sequence[str], names: dict[str, str]) -> list[str]:
-    """Rename the nodes in voltage labels. The keys of `names` are upper case."""
+    """Rename the nodes in voltage labels. The keys of `names` are upper case.
+
+    Raises ValueError when two different labels become equal.
+    """
 
 def node_voltage_columns(
     labels: Sequence[str], nodes: Sequence[str]
