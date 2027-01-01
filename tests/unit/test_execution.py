@@ -135,6 +135,18 @@ def test_timeout_stops_the_solver_and_its_children(processes):
     processes.assert_ended()
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX process groups")
+@pytest.mark.parametrize("launcher_exits", [True, False])
+def test_timeout_stops_every_process_group_of_the_session(processes, launcher_exits):
+    tree = TREE.replace("sys.argv[1]])", "sys.argv[1]], process_group=0)")
+    if launcher_exits:
+        tree = tree.removesuffix("; exec(sys.argv[1])")
+    with pytest.raises(XyceRunError, match="timed out"):
+        run_xyce(["-c", tree, processes.hold], xyce_path=sys.executable, timeout=2)
+    processes.wait_for(1 if launcher_exits else 2)
+    processes.assert_ended()
+
+
 def test_keyboard_interrupt_stops_the_solver_and_its_children(processes, press_ctrl_c):
     def interrupt():
         processes.wait_for(2)

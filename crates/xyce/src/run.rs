@@ -1,6 +1,7 @@
 use std::{
     ffi::OsString,
-    fs, io,
+    fs::{self, File},
+    io::{self, Write},
     path::{Path, PathBuf},
 };
 
@@ -73,12 +74,14 @@ impl Project {
         solver: &Solver,
         directory: Option<&Path>,
     ) -> Result<RunResult, RunError> {
-        let directory = RunDirectory::create(directory, &solver.temporary)?;
-        let deck = directory.path().join(NETLIST_NAME);
-        fs::write(&deck, netlist).map_err(RunError::io(&deck))?;
+        solver.interrupt.check()?;
+        let directory = RunDirectory::new(directory, &solver.temporary)?;
+        claim(directory.path(), NETLIST_NAME, |deck| {
+            File::create_new(deck)?.write_all(netlist.as_bytes())
+        })?;
         if let Err(error) = check_files(&self.outputs, directory.path()) {
             // Nothing has run, so the directory stays usable.
-            let _ = fs::remove_file(deck);
+            let _ = fs::remove_file(directory.path().join(NETLIST_NAME));
             return Err(error);
         }
         // Xyce does not create the folders of its output files.
@@ -136,7 +139,7 @@ enum RunDirectory {
 }
 
 impl RunDirectory {
-    fn create(directory: Option<&Path>, temporary: &Path) -> Result<Self, RunError> {
+    fn new(directory: Option<&Path>, temporary: &Path) -> Result<Self, RunError> {
         let Some(directory) = directory else {
             return tempfile::Builder::new()
                 .prefix("xyce-")
@@ -144,7 +147,9 @@ impl RunDirectory {
                 .map(Self::Temporary)
                 .map_err(RunError::io(temporary));
         };
-        create_empty(directory).map(Self::Given)
+        std::path::absolute(directory)
+            .map(Self::Given)
+            .map_err(RunError::io(directory))
     }
 
     fn path(&self) -> &Path {
@@ -169,17 +174,36 @@ impl RunDirectory {
     }
 }
 
-/// Create a directory, or accept an empty one. Older files are never mixed in.
-pub(crate) fn create_empty(directory: &Path) -> Result<PathBuf, RunError> {
-    let create = || {
+/// Take a new or empty directory by creating the first `entry` in it. Of several
+/// callers at most one succeeds, and older files are never mixed in.
+pub(crate) fn claim(
+    directory: &Path,
+    entry: &str,
+    create: impl FnOnce(&Path) -> io::Result<()>,
+) -> Result<(), RunError> {
+    let used = || {
+        io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "the run directory is not empty",
+        )
+    };
+    let claim = || {
         fs::create_dir_all(directory)?;
         if fs::read_dir(directory)?.next().is_some() {
-            return Err(io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                "the run directory is not empty",
-            ));
+            return Err(used());
         }
-        std::path::absolute(directory)
+        let entry = directory.join(entry);
+        create(&entry).map_err(|error| match error.kind() {
+            io::ErrorKind::AlreadyExists => used(),
+            _ => error,
+        })?;
+        // A sweep and a run start with different entries. Each looks after it has
+        // created its own, so that at least one of them sees the other.
+        if fs::read_dir(directory)?.count() > 1 {
+            fs::remove_file(&entry).or_else(|_| fs::remove_dir(&entry))?;
+            return Err(used());
+        }
+        Ok(())
     };
-    create().map_err(RunError::io(directory))
+    claim().map_err(RunError::io(directory))
 }

@@ -345,9 +345,10 @@ A run that timed out, failed, or did not write its declared outputs.
 The outcomes of a sweep in input order, as `XyceProject.sweep` returns them.
 
 ``close`` waits for the running points, so that their files are complete. ``stop``
-ends them at once, and may be called from another thread. Ctrl-C while the sweep
-waits for a point stops it. Use the sweep in a ``with`` statement to stop it also
-when your own code raises. Leaving the statement normally closes it.
+ends them at once, and may be called from another thread. An error while the sweep
+advances, such as Ctrl-C or an invalid point, stops it too. Use the sweep in a ``with``
+statement to stop it also when your own code raises. Leaving the statement normally
+closes it.
 
 - `XyceSweep.close()`
   Wait for the running points and end the iteration.

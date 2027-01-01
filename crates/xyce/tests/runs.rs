@@ -40,8 +40,25 @@ fn main() -> ExitCode {
         ("an_interrupt_stops_the_tree", an_interrupt_stops_the_tree),
         #[cfg(unix)]
         (
-            "a_detached_process_does_not_delay_the_timeout",
-            a_detached_process_does_not_delay_the_timeout,
+            "a_timeout_stops_every_group_of_the_session",
+            a_timeout_stops_every_group_of_the_session,
+        ),
+        #[cfg(unix)]
+        (
+            "a_detached_process_outlives_the_timeout_without_delaying_it",
+            a_detached_process_outlives_the_timeout_without_delaying_it,
+        ),
+        (
+            "nothing_starts_after_an_interrupt",
+            nothing_starts_after_an_interrupt,
+        ),
+        (
+            "an_interrupted_sweep_takes_no_more_points",
+            an_interrupted_sweep_takes_no_more_points,
+        ),
+        (
+            "a_sweep_takes_its_directory_when_it_is_made",
+            a_sweep_takes_its_directory_when_it_is_made,
         ),
         (
             "a_missing_directory_is_reported",
@@ -103,14 +120,20 @@ fn stand_in() {
                 fs::write(path, content.replace("\\n", "\n")).unwrap();
             }
             "connect" => {
-                let _alive = TcpStream::connect(text).unwrap();
-                thread::sleep(LONG);
+                // Ends with the test at the latest.
+                let mut watch = TcpStream::connect(text).unwrap();
+                watch.set_read_timeout(Some(LONG)).unwrap();
+                let _ = watch.read(&mut [0]);
             }
-            "child" | "detached" => {
+            "child" | "group" | "detached" => {
                 let script = format!("{action}.cir");
                 fs::write(&script, format!("*! connect {text}\n")).unwrap();
                 let mut command = Command::new(env::current_exe().unwrap());
                 command.arg(script);
+                #[cfg(unix)]
+                if action == "group" {
+                    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+                }
                 #[cfg(unix)]
                 if action == "detached" {
                     use process_wrap::std::{CommandWrap, ProcessSession};
@@ -245,12 +268,28 @@ fn an_interrupt_stops_the_tree() {
         processes
     });
     processes.into_iter().for_each(assert_ended);
-    let again = solver.execute(arguments, directory.path());
-    assert!(matches!(again, Err(RunError::Interrupted)));
 }
 
 #[cfg(unix)]
-fn a_detached_process_does_not_delay_the_timeout() {
+fn a_timeout_stops_every_group_of_the_session() {
+    for launcher in ["connect", "print"] {
+        let directory = tempfile::tempdir().unwrap();
+        let watch = Watch::new();
+        let address = watch.address();
+        let text = format!("*! group {address}\n*! {launcher} {address}\n");
+        let arguments = script(directory.path(), &text);
+        let mut solver = solver();
+        solver.timeout = Some(Duration::from_secs(2));
+        failure(solver.execute(arguments, directory.path()));
+        assert_ended(watch.started());
+        if launcher == "connect" {
+            assert_ended(watch.started());
+        }
+    }
+}
+
+#[cfg(unix)]
+fn a_detached_process_outlives_the_timeout_without_delaying_it() {
     let directory = tempfile::tempdir().unwrap();
     let watch = Watch::new();
     let arguments = script(
@@ -262,6 +301,24 @@ fn a_detached_process_does_not_delay_the_timeout() {
     let started = std::time::Instant::now();
     failure(solver.execute(arguments, directory.path()));
     assert!(started.elapsed() < Duration::from_secs(10));
+    let mut detached = watch.started();
+    let moment = Some(Duration::from_millis(200));
+    detached.set_read_timeout(moment).unwrap();
+    let alive = detached.read(&mut [0]).unwrap_err().kind();
+    assert_eq!(alive, std::io::ErrorKind::WouldBlock);
+}
+
+fn nothing_starts_after_an_interrupt() {
+    let root = tempfile::tempdir().unwrap();
+    let solver = solver();
+    solver.interrupt.trigger();
+    // The program would be refused if it were launched.
+    let result = solver.execute(["a"], root.path().join("missing"));
+    assert!(matches!(result, Err(RunError::Interrupted)));
+    let directory = root.path().join("run");
+    let result = project("", vec![]).run(&solver, Some(&directory));
+    assert!(matches!(result, Err(RunError::Interrupted)));
+    assert!(!directory.exists());
 }
 
 fn a_missing_directory_is_reported() {
@@ -418,4 +475,48 @@ fn an_interrupted_sweep_stops_every_tree() {
         assert!(matches!(point.result, Err(RunError::Interrupted)));
     }
     processes.into_iter().for_each(assert_ended);
+}
+
+fn an_interrupted_sweep_takes_no_more_points() {
+    for finished in [0, 1] {
+        let root = tempfile::tempdir().unwrap();
+        let (taken, seen) = mpsc::channel();
+        let points = (0..9).map(move |index| {
+            taken.send(index).unwrap();
+            point("1")
+        });
+        let solver = solver();
+        let interrupt = solver.interrupt.clone();
+        let workers = NonZeroUsize::new(3).unwrap();
+        let project = project("*! print done\n", vec![]);
+        let sweep = Sweep::new(project, solver, Some(root.path()), workers).unwrap();
+        let mut results = sweep.points(points);
+        for _ in 0..finished {
+            assert!(results.next().unwrap().result.is_ok());
+        }
+        interrupt.trigger();
+        // Only the points that had been taken come back.
+        assert_eq!(results.count(), 2 * finished);
+        assert_eq!(seen.try_iter().count(), 3 * finished);
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 3 * finished);
+    }
+}
+
+fn a_sweep_takes_its_directory_when_it_is_made() {
+    let root = tempfile::tempdir().unwrap();
+    let directory = root.path().join("sweep");
+    let sweep = || {
+        let workers = NonZeroUsize::MIN;
+        Sweep::new(project("", vec![]), solver(), Some(&directory), workers)
+    };
+    let first = sweep().unwrap();
+    assert!(sweep().is_err());
+    assert!(
+        project("", vec![])
+            .run(&solver(), Some(&directory))
+            .is_err()
+    );
+    assert_eq!(first.points([point("1")]).count(), 1);
+    assert!(sweep().is_err());
+    assert!(directory.join("0/circuit.cir").is_file());
 }

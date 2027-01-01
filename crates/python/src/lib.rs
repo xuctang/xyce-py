@@ -328,6 +328,30 @@ mod _native {
     }
 
     impl Sweep {
+        /// Start points while there is room and wait for the oldest one.
+        fn advance<'py>(
+            &self,
+            py: Python<'py>,
+            sweep: &mut xyce::Sweep,
+        ) -> PyResult<Option<NativePoint<'py>>> {
+            while sweep.has_room() {
+                let Some(point) = self.points.bind(py).clone().next() else {
+                    break;
+                };
+                sweep.start(point?.extract()?);
+            }
+            let Some(point) = interruptible(py, &self.interrupt, || sweep.finish_next())? else {
+                return Ok(None);
+            };
+            let (result, error) = match point.result {
+                Ok(result) => (Some(native_result(py, result)?), None),
+                Err(RunError::Failed(failed)) => (None, Some(failure(py, *failed)?)),
+                Err(RunError::Interrupted) => return Ok(None),
+                Err(error) => return Err(run_error(py, error)),
+            };
+            Ok(Some((point.index, point.parameters, result, error)))
+        }
+
         /// Never wait here. The holder may need this thread to go on.
         fn lock(&self) -> PyResult<MutexGuard<'_, Option<xyce::Sweep>>> {
             self.sweep
@@ -373,25 +397,14 @@ mod _native {
             let Some(sweep) = open.as_mut() else {
                 return Ok(None);
             };
-            while sweep.has_room() && !self.interrupt.is_triggered() {
-                let Some(point) = self.points.bind(py).clone().next() else {
-                    break;
-                };
-                sweep.start(point?.extract()?);
+            let next = self.advance(py, sweep);
+            if !matches!(next, Ok(Some(_))) {
+                // After an error nobody asks for the points that still run.
+                self.interrupt.trigger();
+                let sweep = open.take();
+                py.detach(|| drop(sweep));
             }
-            let Some(point) = interruptible(py, &self.interrupt, || sweep.finish_next())? else {
-                return Ok(None);
-            };
-            let (result, error) = match point.result {
-                Ok(result) => (Some(native_result(py, result)?), None),
-                Err(RunError::Failed(failed)) => (None, Some(failure(py, *failed)?)),
-                Err(RunError::Interrupted) => {
-                    *open = None;
-                    return Ok(None);
-                }
-                Err(error) => return Err(run_error(py, error)),
-            };
-            Ok(Some((point.index, point.parameters, result, error)))
+            next
         }
 
         /// Wait for the running points and end the iteration.

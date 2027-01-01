@@ -1,6 +1,6 @@
 use std::{
     collections::VecDeque,
-    iter,
+    fs, iter,
     num::NonZeroUsize,
     panic,
     path::{Path, PathBuf},
@@ -11,11 +11,14 @@ use std::{
 use crate::{
     error::RunError,
     process::Solver,
-    run::{Project, RunResult, create_empty},
+    run::{Project, RunResult, claim},
 };
 
 /// The `.PARAM` names and values of one point, written as they are.
 pub type Parameters = Vec<(String, String)>;
+
+/// The directory of the first point, with which a sweep takes its own.
+const FIRST: &str = "0";
 
 /// A finished point of a sweep.
 #[derive(Debug)]
@@ -53,11 +56,17 @@ impl Sweep {
         directory: Option<&Path>,
         workers: NonZeroUsize,
     ) -> Result<Self, RunError> {
+        let directory = directory
+            .map(|path| std::path::absolute(path).map_err(RunError::io(path)))
+            .transpose()?;
+        if let Some(directory) = &directory {
+            claim(directory, FIRST, |point| fs::create_dir(point))?;
+        }
         Ok(Self {
             work: Arc::new(Work {
                 project,
                 solver,
-                directory: directory.map(create_empty).transpose()?,
+                directory,
             }),
             workers,
             started: 0,
@@ -66,6 +75,9 @@ impl Sweep {
     }
 
     /// Run the points, taking each one only when a worker is free for it.
+    ///
+    /// After an interrupt no further point is taken, and only the started ones
+    /// come back.
     pub fn points(
         mut self,
         points: impl IntoIterator<Item = Parameters>,
@@ -82,9 +94,10 @@ impl Sweep {
         })
     }
 
-    /// Whether another point may start before the next one is finished.
+    /// Whether another point may start before the next one is finished. After an
+    /// interrupt none may.
     pub fn has_room(&self) -> bool {
-        self.running.len() < self.workers.get()
+        self.running.len() < self.workers.get() && !self.work.solver.interrupt.is_triggered()
     }
 
     pub fn start(&mut self, parameters: Parameters) {
@@ -109,6 +122,11 @@ impl Drop for Sweep {
     fn drop(&mut self) {
         for point in self.running.drain(..) {
             let _ = point.join();
+        }
+        if self.started == 0
+            && let Some(directory) = &self.work.directory
+        {
+            let _ = fs::remove_dir(directory.join(FIRST));
         }
     }
 }

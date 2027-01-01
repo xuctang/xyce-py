@@ -303,9 +303,10 @@ class XyceSweep(Iterator[SweepRunResult]):
     """The outcomes of a sweep in input order, as `XyceProject.sweep` returns them.
 
     ``close`` waits for the running points, so that their files are complete. ``stop``
-    ends them at once, and may be called from another thread. Ctrl-C while the sweep
-    waits for a point stops it. Use the sweep in a ``with`` statement to stop it also
-    when your own code raises. Leaving the statement normally closes it.
+    ends them at once, and may be called from another thread. An error while the sweep
+    advances, such as Ctrl-C or an invalid point, stops it too. Use the sweep in a ``with``
+    statement to stop it also when your own code raises. Leaving the statement normally
+    closes it.
     """
 
     def __init__(self, project: XyceProject, keep: bool, points: _native.Sweep) -> None:
@@ -314,14 +315,7 @@ class XyceSweep(Iterator[SweepRunResult]):
         self._points = points
 
     def __next__(self) -> SweepRunResult:
-        try:
-            number, parameters, result, error = next(self._points)
-        except KeyboardInterrupt:
-            self.stop()
-            raise
-        except BaseException:
-            self.close()
-            raise
+        number, parameters, result, error = next(self._points)
         return SweepRunResult(
             number, dict(parameters), None if result is None else self._project._result(result, keep=self._keep), error,
         )

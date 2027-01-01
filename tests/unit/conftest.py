@@ -23,8 +23,9 @@ class Processes:
     def __init__(self, server):
         self._server = server
         self._connections = []
-        self.hold = (f"import socket, time; connection = socket.create_connection({server.getsockname()!r}); "
-                     "time.sleep(60)")
+        # Ends with the test at the latest. A solver that nobody stops says so.
+        self.hold = (f"import select, socket; connection = socket.create_connection({server.getsockname()!r}); "
+                     "select.select([connection], [], [], 60)[0] or connection.send(b'not stopped')")
 
     def wait_for(self, count):
         while len(self._connections) < count:

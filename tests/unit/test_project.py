@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import pickle
 import sys
+import threading
 
 import pytest
 
@@ -62,6 +64,33 @@ def test_run_directory_must_be_new_or_empty(python_solver, tmp_path):
     with pytest.raises(FileExistsError, match="not empty"):
         project.run(run_dir=target, xyce_path=python_solver)
     assert (target / "wave.csv").read_text() == "earlier"
+
+
+@pytest.mark.parametrize("kinds", ["run", "sweep", "both"])
+def test_one_of_several_callers_gets_a_run_directory(python_solver, tmp_path, kinds):
+    callers = 4
+    project = XyceProject("# title\nopen('by', 'x').close()\n")
+    barrier = threading.Barrier(callers)
+
+    def call(number, target):
+        barrier.wait()
+        try:
+            if kinds == "run" or kinds == "both" and number % 2:
+                project.run(run_dir=target, xyce_path=python_solver)
+            else:
+                list(project.sweep([{}], run_dir=target, xyce_path=python_solver))
+        except FileExistsError as error:
+            assert "not empty" in str(error)
+            return 0
+        return 1
+
+    with ThreadPoolExecutor(callers) as pool:
+        for attempt in range(20):
+            target = tmp_path / str(attempt)
+            used = sum(pool.map(call, range(callers), [target] * callers))
+            # A run and a sweep that meet may both step back.
+            assert used == 1 or kinds == "both" and used == 0
+            assert len(list(target.rglob("by"))) == used
 
 
 def test_relative_paths_start_in_the_working_directory_of_the_caller(python_solver, tmp_path, monkeypatch):

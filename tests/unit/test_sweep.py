@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 import gc
 from itertools import product
 import pickle
@@ -131,7 +132,7 @@ def test_leaving_a_sweep_lets_the_running_points_finish(python_solver, tmp_path,
     assert list(runs) == []
 
 
-@pytest.mark.parametrize("at", ["stop", "exception", "points", "wait", "thread"])
+@pytest.mark.parametrize("at", ["stop", "exception", "points", "bad point", "bad point in with", "wait", "thread"])
 def test_a_stopped_sweep_ends_every_solver_and_its_children(python_solver, processes, press_ctrl_c, at):
     deck = (f"# title\nimport subprocess, sys\nif P['I'] == '0': sys.exit()\nhold = {processes.hold!r}\n"
             "subprocess.Popen([sys.executable, '-c', hold])\nexec(hold)\n")
@@ -141,6 +142,9 @@ def test_a_stopped_sweep_ends_every_solver_and_its_children(python_solver, proce
         if at == "points":
             processes.wait_for(4)
             raise KeyboardInterrupt
+        if at.startswith("bad point"):
+            processes.wait_for(4)
+            raise ValueError("bad point")
         yield {"I": 3}
 
     def from_thread(action):
@@ -157,6 +161,9 @@ def test_a_stopped_sweep_ends_every_solver_and_its_children(python_solver, proce
             with pytest.raises(ZeroDivisionError), runs:
                 processes.wait_for(4)
                 1 / 0
+        elif at.startswith("bad point"):
+            with pytest.raises(ValueError, match="bad point"), runs if at.endswith("with") else nullcontext():
+                next(runs)
         elif at == "thread":
             stopping = pool.submit(from_thread, runs.stop)
             with pytest.raises(StopIteration):

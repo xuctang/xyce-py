@@ -38,8 +38,8 @@ class Sweep:
     """Finished points in order: index, parameters, and a result or an error.
 
     `points` is read on the calling thread, each point when a worker is free.
-    Call `close` at the end, or `stop` after a KeyboardInterrupt. Only `stop` may
-    be called while another call waits, and ends that call too.
+    An error of `points` or Ctrl-C stops the running points. `close` waits for them.
+    Only `stop` may be called while another call waits, and ends that call too.
     """
 
     def __new__(

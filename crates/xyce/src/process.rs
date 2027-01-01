@@ -41,6 +41,14 @@ impl Interrupt {
     pub fn is_triggered(&self) -> bool {
         *self.0.triggered.lock().unwrap()
     }
+
+    /// Nothing may start any more once this is an error.
+    pub(crate) fn check(&self) -> Result<(), RunError> {
+        match self.is_triggered() {
+            true => Err(RunError::Interrupted),
+            false => Ok(()),
+        }
+    }
 }
 
 /// How Xyce is run.
@@ -89,13 +97,15 @@ impl Solver {
     /// Run the program in `directory` without touching any file.
     ///
     /// Any exit of its own is a result, also an unsuccessful one. A timeout or
-    /// an interrupt stops the whole session (Unix) or job (Windows) of the
-    /// process. A descendant that starts its own session is left alone.
+    /// an interrupt stops the whole session (Unix) with all its process groups,
+    /// or the whole job (Windows). A Unix descendant that starts its own session
+    /// is left alone. After an interrupt nothing is started.
     pub fn execute<A: AsRef<OsStr>>(
         &self,
         arguments: impl IntoIterator<Item = A>,
         directory: impl AsRef<Path>,
     ) -> Result<Execution, RunError> {
+        self.interrupt.check()?;
         let directory = directory.as_ref();
         let directory = fs::metadata(directory)
             .and_then(|_| std::path::absolute(directory))
@@ -231,7 +241,10 @@ impl<'a> Process<'a> {
     }
 
     fn stop(&mut self) -> io::Result<()> {
-        match self.child.start_kill() {
+        let killed = self.child.start_kill();
+        #[cfg(unix)]
+        end_session(self.child.id())?;
+        match killed {
             // macOS refuses when only the unreaped leader of the group is left.
             Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
                 self.status = self.child.try_wait()?;
@@ -245,6 +258,33 @@ impl<'a> Process<'a> {
             }
         }
         Ok(())
+    }
+}
+
+/// Kill the members of a session that are not in the group of its leader, such
+/// as the jobs of a shell. The leader must not be reaped yet, because it keeps
+/// the number of the session from being used again.
+#[cfg(unix)]
+fn end_session(leader: u32) -> io::Result<()> {
+    use std::collections::HashSet;
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+
+    let leader = Pid::from_u32(leader);
+    let mut system = System::new().map_err(io::Error::other)?;
+    let mut killed = HashSet::from([leader]);
+    loop {
+        let only_numbers = ProcessRefreshKind::nothing().without_tasks();
+        system.refresh_processes_specifics(ProcessesToUpdate::All, true, only_numbers);
+        let known = killed.len();
+        for (pid, process) in system.processes() {
+            if process.session_id() == Some(leader) && killed.insert(*pid) {
+                process.kill();
+            }
+        }
+        // One of them may have started another process before it was killed.
+        if killed.len() == known {
+            return Ok(());
+        }
     }
 }
 
