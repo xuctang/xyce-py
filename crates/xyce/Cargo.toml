@@ -10,7 +10,15 @@ publish.workspace = true
 
 [dependencies]
 memchr = "2.8"
+process-wrap = { version = "11.1", default-features = false, features = ["std", "process-session", "creation-flags", "job-object", "kill-on-drop"] }
+tempfile = "3.27"
 thiserror = "2.0"
+which = "8.0"
 
 [dev-dependencies]
-tempfile = "3.27"
+libtest-mimic = "0.8"
+
+[[test]]
+name = "runs"
+# The test program is also the solver that its tests run.
+harness = false
