@@ -8,9 +8,8 @@ from xyce_py import CircuitGraph, MeasureDirective, OutputSpec, Resistor, Voltag
 pytestmark = pytest.mark.xyce
 
 
-def test_xyce_project_extracts_measurements_from_real_xyce_mt0_file(tmp_path, xyce_path_or_skip):
+def test_xyce_project_extracts_measurements_from_real_xyce_mt0_file(tmp_path):
     project = XyceProject(
-        "measurements",
         f"""* measurement extraction
 V1 in 0 PULSE(0 1 0 1n 1n 5n 10n)
 R1 in out 1k
@@ -20,13 +19,13 @@ C1 out 0 1n
 {MeasureDirective("TRAN", "max_out", "MAX V(out)").to_spice()}
 .END
 """,
-        output_specs=(
-            OutputSpec.csv("waveforms", "waveforms.csv"),
-            OutputSpec.text("measurements", "circuit.cir.mt0"),
+        outputs=(
+            OutputSpec("waveforms", "waveforms.csv"),
+            OutputSpec("measurements", "circuit.cir.mt0", "text"),
         ),
     )
 
-    result = project.run(xyce_path=xyce_path_or_skip, target_dir=tmp_path / "run")
+    result = project.run(run_dir=tmp_path / "run")
     measurements = result.measurements()
 
     assert "MAX_OUT" in measurements
@@ -34,8 +33,8 @@ C1 out 0 1n
     assert measurements["MAX_OUT"].value > 0.0
 
 
-def test_measurement_preserves_node_identity_when_generated_names_collide(tmp_path, xyce_path_or_skip):
-    graph = CircuitGraph(xyce_path=xyce_path_or_skip, base_out_dir=str(tmp_path))
+def test_measurement_preserves_node_identity_when_generated_names_collide():
+    graph = CircuitGraph()
     graph.add_node("gnd", is_ground=True)
     graph.add_branch("vin", "gnd", [VoltageSource("src", 10)])
     graph.add_branch("vin", "N_1", [Resistor("top", 1000)])
@@ -43,9 +42,7 @@ def test_measurement_preserves_node_identity_when_generated_names_collide(tmp_pa
     graph.add_measurement("TRAN", "input", lambda n: f"MAX V({n['vin']})")
     graph.add_measurement("TRAN", "output", lambda n: f"MAX V({n['N_1']})")
 
-    result = graph.simulate_transient(
-        "1u", "2u", keep_run_dir=True,
-    )
+    result = graph.simulate(".TRAN 1u 2u")
 
     assert result.measurements()["INPUT"].value == pytest.approx(10)
     assert result.measurements()["OUTPUT"].value == pytest.approx(5)

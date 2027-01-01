@@ -6,6 +6,15 @@ import threading
 import pytest
 
 
+def _launcher(script):
+    if os.name == "nt":
+        launcher = script.with_suffix(".cmd")
+        launcher.write_text(f'@"{sys.executable}" "{script}" %*\n', encoding="utf-8")
+        return str(launcher)
+    script.chmod(0o755)
+    return str(script)
+
+
 @pytest.fixture
 def wait_for_solver_exit(monkeypatch):
     """Retain pipe readers so tests can observe exit of all inheriting children."""
@@ -64,9 +73,20 @@ for analysis, name in re.findall(r"(?mi)^\.MEASURE\s+(TRAN|AC|DC)\s+(\S+)", text
         handle.write(name + " = 5.000000e-01\n")
 Path("notes.txt").write_text("attached diagnostics")
 ''', encoding="utf-8")
-    if os.name == "nt":
-        launcher = tmp_path / "Xyce.cmd"
-        launcher.write_text(f'@"{sys.executable}" "{path}" %*\n', encoding="utf-8")
-        return str(launcher)
-    path.chmod(0o755)
-    return str(path)
+    return _launcher(path)
+
+
+@pytest.fixture
+def python_solver(tmp_path):
+    """Run the Python statements of a deck. P holds the values of its .PARAM lines, first one wins."""
+    path = tmp_path / "python_solver.py"
+    path.write_text(f"#!{sys.executable}\n" + r'''
+import sys
+lines = open(sys.argv[-1]).read().split("\n")[1:]
+P = {}
+for line in lines:
+    if line.startswith(".PARAM "):
+        P.setdefault(*line.removeprefix(".PARAM ").split("=", 1))
+exec("\n".join(line for line in lines if not line.startswith(".")))
+''', encoding="utf-8")
+    return _launcher(path)

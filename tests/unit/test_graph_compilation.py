@@ -13,7 +13,7 @@ pytestmark = pytest.mark.unit
 
 
 def circuit():
-    graph = CircuitGraph(xyce_path='Xyce')
+    graph = CircuitGraph()
     graph.add_node('gnd', is_ground=True)
     graph.add_branch('out', 'gnd', [Resistor('load', 1000)])
     return graph
@@ -57,10 +57,10 @@ def test_one_mapping_renders_behavior_measurement_and_project():
     graph.add_branch('copy', 'gnd', [BehavioralSource('copy', lambda n: f"V({n['out']})", 'V')])
     graph.add_measurement('TRAN', 'peak', lambda n: f"MAX V({n['copy']})")
     body = graph.compile_body()
-    project = body.to_project('run', ['.TRAN 1u 1m', PrintDirective('TRAN', [f"V({body.user_to_spice_node['out']})"])])
-    assert 'B_copy N_2 0 V={V(N_1)}' in project.netlist_content
-    assert project.netlist_content.count('.MEASURE TRAN peak MAX V(N_2)') == 1
-    assert project.output_specs[0].name == 'waveforms'
+    project = body.to_project(['.TRAN 1u 1m', PrintDirective('TRAN', [f"V({body.user_to_spice_node['out']})"])])
+    assert 'B_copy N_2 0 V={V(N_1)}' in project.netlist
+    assert project.netlist.count('.MEASURE TRAN peak MAX V(N_2)') == 1
+    assert project.outputs[0].name == 'waveforms'
     pickle.loads(pickle.dumps(body))
 
 
@@ -78,10 +78,10 @@ def test_graph_print_retains_declared_file(renderer):
     graph = circuit()
     declaration = PrintDirective("TRAN", ["V(N_1)"], file="custom.csv")
     graph.add_directive((lambda mapping: declaration) if renderer else declaration)
-    for project in (graph.compile_project("run", [".TRAN 1u 1m"]),
-                    graph.compile_body().to_project("run", [".TRAN 1u 1m"])):
-        assert project.output_specs == (declaration.output_spec(),)
-        assert project.netlist_content.count("custom.csv") == 1
+    for project in (graph.compile_project([".TRAN 1u 1m"]),
+                    graph.compile_body().to_project([".TRAN 1u 1m"])):
+        assert project.outputs == (declaration.output_spec(),)
+        assert project.netlist.count("custom.csv") == 1
 
 
 def test_native_block_keeps_indentation():
@@ -111,7 +111,7 @@ def test_behavioral_callback_is_resolved_once_per_compilation():
     body = pickle.loads(pickle.dumps(graph.compile_body()))
     assert equation.calls == 1
     assert source.equation is equation
-    next_deck = graph.compile_project("op", [".OP"]).netlist_content
+    next_deck = graph.compile_project([".OP"]).netlist
     assert "2*V(N_1)" in next_deck
     assert "R_load N_1 0 2000" in next_deck
     assert "R_load N_1 0 1000" in body.lines
@@ -120,4 +120,4 @@ def test_behavioral_callback_is_resolved_once_per_compilation():
         assert snapshot.edges["out", "gnd", 0]["elements"][0].value == 1000
         element = next(iter(snapshot.out_edges("copy", data=True)))[2]["elements"][0]
         assert element.equation == "1*V(N_1)"
-    assert "1*V(N_1)" in body.to_project("op", [".OP"]).netlist_content
+    assert "1*V(N_1)" in body.to_project([".OP"]).netlist

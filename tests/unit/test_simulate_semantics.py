@@ -12,8 +12,9 @@ pytestmark = pytest.mark.unit
 
 
 @pytest.fixture
-def graph(xyce_stub, tmp_path):
-    graph = CircuitGraph(xyce_path=xyce_stub, base_out_dir=tmp_path / "runs")
+def graph(xyce_stub, monkeypatch):
+    monkeypatch.setattr("xyce_py.project._resolve_xyce_executable", lambda path: xyce_stub)
+    graph = CircuitGraph()
     graph.add_node("gnd", is_ground=True)
     graph.add_branch("vin", "gnd", [VoltageSource("src", 10)])
     graph.add_branch("vin", "out", [Resistor("r1", 1000)])
@@ -34,22 +35,18 @@ def test_simulation_uses_project_and_loads_declared_waveforms(graph, command, pr
     assert result.waveforms.iloc[0].tolist() == [10, 5]
     assert result.stdout.strip() == "solver stdout"
     assert result.stderr.strip() == "solver stderr"
-    assert result.elapsed_sec == result.project_result.execution.elapsed_sec
-    assert not result.run_dir.exists()
+    assert result.run_dir is None
     assert result.output("waveforms").frame is result.waveforms
 
 
 def test_optional_attachments_are_loaded_before_cleanup(graph):
-    result = graph.simulate_op(output_specs=[OutputSpec.text("notes", "notes.txt")])
+    result = graph.simulate(".OP", outputs=[OutputSpec("notes", "notes.txt", "text")])
     assert result.output("notes").text == "attached diagnostics"
-    assert not result.run_dir.exists()
 
 
-def test_kept_runs_use_distinct_directories(graph):
-    first = graph.simulate_op(keep_run_dir=True)
-    second = graph.simulate_op(keep_run_dir=True)
-    assert first.run_dir != second.run_dir
-    assert (first.run_dir / "circuit.cir").exists()
+def test_run_directory_is_passed_to_the_project(graph, tmp_path):
+    result = graph.simulate(".OP", run_dir=tmp_path / "run")
+    assert (result.run_dir / "circuit.cir").read_text() == result.netlist
 
 
 def test_same_mapping_renders_print_behavior_measurement_and_initial_condition(graph):
@@ -58,8 +55,8 @@ def test_same_mapping_renders_print_behavior_measurement_and_initial_condition(g
     ])
     graph.add_measurement("TRAN", "peak", lambda n: f"MAX V({n['out']})")
     graph.add_directive(lambda n: f".IC V({n['out']})=0")
-    result = graph.simulate_transient(
-        "1u", "1m", print_vars=lambda n: iter([f"V({n['out']})", f"V({n['vin']},{n['out']})"])
+    result = graph.simulate(
+        ".TRAN 1u 1m", print_vars=lambda n: iter([f"V({n['out']})", f"V({n['vin']},{n['out']})"])
     )
     assert "B_b N_3 0 V={V(N_2)}" in result.netlist
     assert ".IC V(N_2)=0" in result.netlist
@@ -74,9 +71,9 @@ def test_same_mapping_renders_print_behavior_measurement_and_initial_condition(g
 def test_repeat_solves_preserve_historical_graphs_and_unsampled_nodes(graph):
     source = graph.G.edges["vin", "gnd", 0]["elements"][0]
     source.dc_value = 2
-    first = graph.simulate_op()
+    first = graph.simulate(".OP")
     source.dc_value = 8
-    second = graph.simulate_op(print_vars=lambda n: [f"V({n['vin']})"])
+    second = graph.simulate(".OP", print_vars=lambda n: [f"V({n['vin']})"])
     assert first.solved_graph().nodes["vin"]["solved_voltage"] == 2
     assert second.solved_graph().nodes["vin"]["solved_voltage"] == 8
     assert "solved_voltage" not in second.solved_graph().nodes["out"]
@@ -86,7 +83,7 @@ def test_repeat_solves_preserve_historical_graphs_and_unsampled_nodes(graph):
 
 
 def test_result_graphs_and_project_outputs_are_isolated(graph):
-    result = graph.simulate_op()
+    result = graph.simulate(".OP")
     graph.G.edges["vin", "gnd", 0]["elements"][0].dc_value = 99
     assert result.original_graph.edges["vin", "gnd", 0]["elements"][0].dc_value == 10
     result.expanded_graph.edges["vin", "gnd", 0]["elements"][0].dc_value = 7
@@ -96,7 +93,7 @@ def test_result_graphs_and_project_outputs_are_isolated(graph):
 def test_project_failure_keeps_evidence_without_graph_updates(graph):
     graph.add_directive(".FAIL")
     with pytest.raises(XyceRunError) as caught:
-        graph.simulate_op()
+        graph.simulate(".OP")
     error = caught.value
     assert error.returncode == 3
     assert error.run_dir.exists()
@@ -105,40 +102,30 @@ def test_project_failure_keeps_evidence_without_graph_updates(graph):
 
 
 @pytest.mark.parametrize("command", ["OP", ".NOISE V(N_1) V_src DEC 10 1 1e6", "", " "])
-def test_invalid_analysis_does_not_launch(graph, command):
+def test_invalid_analysis_does_not_launch(graph, command, monkeypatch):
+    monkeypatch.setattr("xyce_py.project.run_xyce", lambda *a, **k: pytest.fail("launched"))
     with pytest.raises((TypeError, ValueError)):
         graph.simulate(command)
-    assert not graph.base_out_dir.exists()
 
 
 @pytest.mark.parametrize("variables", [
     [], (), "V(N_1)", [3], [""], lambda n: ["FILTER = 10", f"V({n['out']})"],
 ])
-def test_invalid_print_variables_fail_before_launch(graph, variables):
+def test_invalid_print_variables_fail_before_launch(graph, variables, monkeypatch):
+    monkeypatch.setattr("xyce_py.project.run_xyce", lambda *a, **k: pytest.fail("launched"))
     with pytest.raises((TypeError, ValueError)):
-        graph.simulate_op(print_vars=variables)
-    assert not graph.base_out_dir.exists()
+        graph.simulate(".OP", print_vars=variables)
 
 
-def test_legacy_simulate_and_inplace_are_removed(graph):
-    with pytest.raises(TypeError):
-        graph.simulate("OP", ".OP")
-    with pytest.raises(TypeError):
-        graph.simulate_op(inplace=True)
-
-
-@pytest.mark.parametrize("method,args,cmd,analysis,suffix", [
-    ("simulate_op", (), ".OP", "DC", "ms0"),
-    ("simulate_transient", ("1u", "1m", "1n"), ".TRAN 1u 1m 1n", "TRAN", "mt0"),
-    ("simulate_ac", ("LIN", "5", "1", "10"), ".AC LIN 5 1 10", "AC", "ma0"),
-    ("simulate_dc", ("V_src", "1", "3", "1"), ".DC V_src 1 3 1", "DC", "ms0"),
+@pytest.mark.parametrize("command,analysis,suffix", [
+    (".OP", "DC", "ms0"), (".TRAN 1u 1m 1n", "TRAN", "mt0"),
+    (".AC LIN 5 1 10", "AC", "ma0"), (".DC V_src 1 3 1", "DC", "ms0"),
 ])
-def test_shortcuts_select_measurements_and_print_precision(graph, method, args, cmd, analysis, suffix):
+def test_analysis_selects_measurements_and_print_precision(graph, command, analysis, suffix):
     for kind in ("TRAN", "AC", "DC"):
         graph.add_measurement(kind, "peak", lambda n: f"MAX V({n['out']})")
         graph.add_directive(MeasureDirective(kind, "low", "MIN V(N_1)"))
-    result = getattr(graph, method)(*args, precision=16)
-    assert cmd in result.netlist
+    result = graph.simulate(command, precision=16)
     assert "FILE=output.csv PRECISION=16 V(N_1)" in result.netlist
     assert result.netlist.count(".MEASURE") == 2
     assert f".MEASURE {analysis} peak MAX V(N_2)" in result.netlist
@@ -146,27 +133,8 @@ def test_shortcuts_select_measurements_and_print_precision(graph, method, args, 
     assert result.output("measurements").path.name == f"circuit.cir.{suffix}"
 
 
-@pytest.mark.parametrize("call", [
-    lambda g: g.simulate_transient("", "1m"),
-    lambda g: g.simulate_transient("1u", ""),
-    lambda g: g.simulate_transient("1u", "1m", ""),
-    lambda g: g.simulate_ac("", "5", "1", "10"),
-    lambda g: g.simulate_ac("LIN", "", "1", "10"),
-    lambda g: g.simulate_ac("LIN", "5", "", "10"),
-    lambda g: g.simulate_ac("LIN", "5", "1", ""),
-    lambda g: g.simulate_dc("", "1", "3", "1"),
-    lambda g: g.simulate_dc("V_src", "", "3", "1"),
-    lambda g: g.simulate_dc("V_src", "1", "", "1"),
-    lambda g: g.simulate_dc("V_src", "1", "3", ""),
-])
-def test_shortcut_inputs_are_validated_before_launch(graph, call):
-    with pytest.raises((TypeError, ValueError)):
-        call(graph)
-    assert not graph.base_out_dir.exists()
-
-
 def test_projection_rejects_stale_unsampled_voltage(graph):
     graph.G.nodes["out"]["solved_voltage"] = 8
-    result = graph.simulate_op(print_vars=lambda n: [f"V({n['vin']})"])
+    result = graph.simulate(".OP", print_vars=lambda n: [f"V({n['vin']})"])
     with pytest.raises(RuntimeError, match="solved_voltage"):
         result.solved_graph()

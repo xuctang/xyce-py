@@ -103,7 +103,6 @@ class XyceRunError(RuntimeError):
         stdout: str = "",
         stderr: str = "",
         run_dir: Path | None = None,
-        netlist_path: Path | None = None,
         elapsed_sec: float | None = None,
         command: tuple[str, ...] = (),
         cause: Exception | None = None,
@@ -113,7 +112,6 @@ class XyceRunError(RuntimeError):
         self.stdout = stdout
         self.stderr = stderr
         self.run_dir = run_dir
-        self.netlist_path = netlist_path
         self.elapsed_sec = elapsed_sec
         self.command = command
         self.cause = cause

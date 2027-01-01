@@ -8,14 +8,14 @@ from xyce_py import CircuitGraph, Resistor, VoltageSource
 pytestmark = pytest.mark.xyce
 
 
-def test_simulate_dc_voltage_source_sweep_real_xyce(tmp_path, xyce_path_or_skip):
-    circuit = CircuitGraph(xyce_path=xyce_path_or_skip, base_out_dir=str(tmp_path))
+def test_simulate_dc_voltage_source_sweep_real_xyce():
+    circuit = CircuitGraph()
     circuit.add_node("gnd", is_ground=True)
     circuit.add_branch("vin", "gnd", [VoltageSource("src", 0.0)])
     circuit.add_branch("vin", "vout", [Resistor("r1", 1000)])
     circuit.add_branch("vout", "gnd", [Resistor("r2", 1000)])
 
-    translated = circuit.simulate_dc("V_src", "2", "10", "1").translated_waveforms()
+    translated = circuit.simulate(".DC V_src 2 10 1").translated_waveforms()
 
     assert len(translated) == 9
     assert "V(vout)" in translated.columns

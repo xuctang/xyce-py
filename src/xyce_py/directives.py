@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
-from itertools import islice
 from numbers import Real
 import re
 from typing import Union
@@ -155,7 +154,7 @@ class PrintDirective:
 
     def output_spec(self) -> OutputSpec:
         """Return the required CSV output represented by this directive."""
-        return OutputSpec(self.name, self.file, _role="print")
+        return OutputSpec(self.name, self.file)
 
 
 @dataclass(frozen=True)
@@ -232,16 +231,6 @@ def measurement_report(mode: str, name: str) -> tuple[str, str] | None:
     return "measurements", f"circuit.cir.{suffix}"
 
 
-def project_measurement_prefixes(content: str) -> set[str]:
-    """Collect local report writers through the first top-level .END or EOF."""
-    prefixes = set()
-    for key, text in _top_level(islice(content.splitlines(), 1, None)):
-        declaration = measurement_declaration(key, text)
-        if declaration and (report := measurement_report(*declaration)):
-            prefixes.add(report[1])
-    return prefixes
-
-
 def validate_directive_text(value: object) -> str:
     text = _validate_non_empty_string(value, "directive").strip("\r\n")
     if any(s.split(maxsplit=1)[0].upper() == ".END" for s in _statements(text.splitlines())):
@@ -305,10 +294,6 @@ def _declarations(
                     raise ValueError(f"Duplicate managed option: {pair[0]}.{name}.")
                 seen.add(pair)
     return parameters
-
-
-def existing_param_names(netlist_content: str) -> set[str]:
-    return _declarations(islice(netlist_content.splitlines(), 1, None), set(), fragment=False)
 
 
 def validate_directive_blocks(

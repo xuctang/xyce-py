@@ -38,7 +38,7 @@ Base for a two-terminal branch element.
 
 ### `CircuitGraph`
 
-`CircuitGraph(xyce_path=None, base_out_dir='_xyce_runs', solver_params=None)`
+`CircuitGraph(*, solver_params=None)`
 
 Build a circuit topology, compile it, and run it through XyceProject.
 
@@ -64,18 +64,12 @@ not modify graph topology during compilation.
   Append a parameter. Compilation checks duplicates in the composed scope.
 - `CircuitGraph.compile_body(*, analysis_type=None)`
   Compile one graph snapshot. Select analysis_type for mixed measurements.
-- `CircuitGraph.compile_project(name, simulation_directives, output_specs=(), *, analysis_type=None)`
+- `CircuitGraph.compile_project(directives, outputs=(), *, analysis_type=None)`
   Compile a project without snapshots. Select analysis_type for mixed measurements.
-- `CircuitGraph.simulate(analysis_cmd, *, print_vars=None, output_specs=(), keep_run_dir=False, timeout=None, precision=None)`
-  Run one OP, TRAN, AC, or DC analysis and return graph snapshots.
-- `CircuitGraph.simulate_ac(sweep_type, points, start_freq, stop_freq, print_vars=None, output_specs=(), keep_run_dir=False, *, timeout=None, precision=None)`
-  Run a native AC sweep.
-- `CircuitGraph.simulate_dc(source_name, start, stop, step, print_vars=None, output_specs=(), keep_run_dir=False, *, timeout=None, precision=None)`
-  Run a native DC source sweep.
-- `CircuitGraph.simulate_op(print_vars=None, output_specs=(), keep_run_dir=False, *, timeout=None, precision=None)`
-  Run an operating point analysis.
-- `CircuitGraph.simulate_transient(step, stop, start='0', print_vars=None, output_specs=(), keep_run_dir=False, *, timeout=None, precision=None)`
-  Run a transient analysis with an optional output start time.
+- `CircuitGraph.simulate(analysis, *, print_vars=None, outputs=(), precision=None, run_dir=None, xyce_path=None, timeout=None)`
+  Run one .OP, .TRAN, .AC or .DC statement and return graph snapshots.
+
+  ``run_dir``, ``xyce_path`` and ``timeout`` have the meaning of XyceProject.run.
 - `CircuitGraph.solver_params`
   Return the immutable canonical solver options.
 - `CircuitGraph.spice_directives`
@@ -161,7 +155,7 @@ Use CircuitGraph.compile_body() to obtain native lines, node maps and isolated c
   Return the selected graph measurement families for automatic collection.
 - `NetlistBody.output_specs`
   Return the outputs declared by graph PRINT directives.
-- `NetlistBody.to_project(name, simulation_directives, output_specs=())`
+- `NetlistBody.to_project(directives, outputs=())`
   Append native analysis directives and one .END to the selected body.
 
   Explicit text outputs for a measurement family select just those reports.
@@ -271,11 +265,11 @@ Instance of a named subcircuit, with optional values for its parameters.
 
 ### `SweepRunResult`
 
-`SweepRunResult(index, parameters, result=None, error=None)`
+`SweepRunResult(index, parameters, error=None)`
 
-A point's original index, rendered parameters, and outcome.
+A point's index in the input order, its rendered parameters and its outcome.
 
-Accessing ``result`` rethrows the solver error for a failed point.
+Accessing ``result`` raises the solver error of a failed point.
 
 - `SweepRunResult.result`
   Return this point's project result, or raise its saved error.
@@ -291,40 +285,6 @@ degrees. ``transient`` is a native waveform such as "SIN(0 1 1k)".
 
 - `VoltageSource.to_spice(node_pos, node_neg)`
 
-### `XyceParameterSweep`
-
-`XyceParameterSweep(project, points)`
-
-Run parameter mappings against a project without materializing the points.
-
-Points are consumed once per iteration. A one-shot iterator is exhausted
-after execution; provide a new iterator to repeat externally sampled data.
-Top-level .PARAM definitions cannot be replaced. Native .GLOBAL_PARAM and
-subcircuit-local .PARAM definitions retain Xyce's scope semantics.
-
-- `XyceParameterSweep.from_product(project, parameters)`
-  Create a Cartesian product in mapping and value iteration order.
-- `XyceParameterSweep.iter_runs(*, xyce_path=None, base_out_dir='_xyce_runs', run_name=None, keep_run_dirs=True, timeout=None, max_workers=1)`
-  Yield ordered outcomes with at most ``max_workers`` points in flight.
-
-  Solver failures become point outcomes; input, configuration and solver
-  discovery errors propagate. Closing the iterator cancels queued work and
-  waits for running points before returning. A KeyboardInterrupt
-  inside the generator stops its active solver trees. To propagate an
-  interrupt from the consumer, call runs.throw(exc) on the suspended
-  generator. This cancels active work and re-raises the interrupt.
-- `XyceParameterSweep.run(*, xyce_path=None, base_out_dir='_xyce_runs', run_name=None, keep_run_dirs=True, timeout=None, max_workers=1)`
-  Collect ``iter_runs`` into an ordered result, preserving point errors.
-
-### `XyceParameterSweepResult`
-
-`XyceParameterSweepResult(name, runs)`
-
-Collected sweep outcomes in input order, including failures.
-
-- `XyceParameterSweepResult.run(index)`
-  Look up an outcome by its original point index.
-
 ### `XyceProcessResult`
 
 `XyceProcessResult(command, cwd, returncode, stdout, stderr, elapsed_sec)`
@@ -334,45 +294,53 @@ Evidence from a completed process, including nonzero normal exits.
 
 ### `XyceProject`
 
-`XyceProject(name, netlist_content, output_specs=())`
+`XyceProject(netlist, outputs=())`
 
-A native netlist and the files to load after successful execution.
+A native netlist and the files to load after a successful run.
 
 Xyce parses the supplied text as written, including decks ending at EOF.
 
-- `XyceProject.from_file(path, *, output_specs=(), name=None)`
-  Read netlist text; execution writes a new copy in the run directory.
+- `XyceProject.run(*, run_dir=None, xyce_path=None, timeout=None)`
+  Run the netlist as circuit.cir in its own directory and load the declared outputs.
 
-  Use run_xyce directly when the original file name or relative includes
-  must retain their original directory context.
-- `XyceProject.run(*, xyce_path=None, base_out_dir='_xyce_runs', run_name=None, target_dir=None, keep_run_dir=True, timeout=None)`
-  Run in an isolated directory, load declared outputs, then optionally clean.
+  ``run_dir`` must be new or empty, and keeps all files. Without it the run uses a
+  private temporary directory, which is removed after loading. A failed run keeps
+  its files in either case. See ``XyceRunError.run_dir``.
+- `XyceProject.sweep(points, *, run_dir=None, xyce_path=None, timeout=None, max_workers=1)`
+  Run the project once per parameter mapping and yield the outcomes in input order.
 
-  Use run_name under base_out_dir or supply an exact target_dir.
-  Failed runs retain their files. Only private temporary directories are
-  removed recursively. Named runs retain undeclared files and remove
-  only empty directories they created. Caller directories are retained.
+  The values of a point replace top-level .PARAM and .GLOBAL_PARAM definitions of the
+  same name, also in included files. Parameters inside a subcircuit keep their scope.
+  At most ``max_workers`` points are in flight, and points are consumed as needed.
+  Point ``i`` uses the directory ``run_dir/i``, where ``run_dir`` must be new or empty.
+
+  A solver failure becomes the outcome of its point. Input, configuration and solver
+  discovery errors propagate. Closing the iterator cancels queued work and waits for
+  running points. A KeyboardInterrupt inside the generator stops its active solvers.
+  To pass on an interrupt from the consumer, call runs.throw(exc).
 
 ### `XyceProjectResult`
 
-`XyceProjectResult(execution, outputs)`
+`XyceProjectResult(project, execution, outputs, run_dir)`
 
-Loaded declared outputs and the process evidence for a successful project.
+Loaded outputs and process evidence of a successful run.
+
+``run_dir`` keeps the files of the run. It is None when the run used a private
+directory, which is removed after loading. For a point of a sweep, ``project`` is
+the swept project without the values of the point.
 
 - `XyceProjectResult.elapsed_sec`
   Wall time in seconds for the Xyce process, excluding output loading.
 - `XyceProjectResult.measurements(output_name='measurements')`
   Parse a declared text output as Xyce measurements.
-- `XyceProjectResult.netlist_path`
 - `XyceProjectResult.output(name)`
   Return one declared output by its name.
-- `XyceProjectResult.run_dir`
 - `XyceProjectResult.stderr`
 - `XyceProjectResult.stdout`
 
 ### `XyceRunError`
 
-`XyceRunError(message, *, returncode=None, stdout='', stderr='', run_dir=None, netlist_path=None, elapsed_sec=None, command=(), cause=None)`
+`XyceRunError(message, *, returncode=None, stdout='', stderr='', run_dir=None, elapsed_sec=None, command=(), cause=None)`
 
 A timeout or unsuccessful project run with retained process evidence.
 

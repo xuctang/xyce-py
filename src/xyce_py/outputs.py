@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field, replace
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from dataclasses import dataclass, replace
+from pathlib import Path
 import csv
 import io
-import os
 from typing import Literal, TextIO
 
 import pandas as pd
@@ -17,22 +16,11 @@ OutputKind = Literal["csv", "text"]
 
 
 def validate_relative_output_path(output_path: object, field_name: str) -> str:
-    output_path = _validate_non_empty_string(output_path, field_name)
-    path = Path(output_path)
-    posix_path = PurePosixPath(output_path)
-    windows_path = PureWindowsPath(output_path)
-    if (
-        path.is_absolute()
-        or posix_path.is_absolute()
-        or windows_path.drive
-        or windows_path.root
-    ):
-        raise ValueError(f"{field_name} must be a relative path inside the Xyce run directory.")
-    if output_path == "." or not path.name:
-        raise ValueError(f"{field_name} must point to a file inside the Xyce run directory.")
-    if any(part == ".." for part in (*path.parts, *posix_path.parts, *windows_path.parts)):
-        raise ValueError(f"{field_name} cannot contain '..' path traversal.")
-    return output_path
+    text = _validate_non_empty_string(output_path, field_name)
+    path = Path(text)
+    if path.anchor or ".." in path.parts or not path.name:
+        raise ValueError(f"{field_name} must be a relative path to a file inside the run directory.")
+    return text
 
 
 def _header(line: str) -> list[str]:
@@ -154,7 +142,6 @@ class OutputSpec:
     path: str
     kind: OutputKind = "csv"
     required: bool = True
-    _role: Literal["print", "report"] | None = field(default=None, kw_only=True, compare=False, repr=False)
 
     def __post_init__(self) -> None:
         name = _validate_non_empty_string(self.name, "name")
@@ -185,10 +172,6 @@ class _AutoMeasurement(OutputSpec):
     def prefix(self) -> str:
         return self.path.removesuffix("0")
 
-    def candidate(self, spec: OutputSpec) -> bool:
-        return (spec.kind == "text" and not isinstance(spec, _AutoMeasurement)
-                and measurement_index(self.prefix, str(Path(spec.path)).lower()) is not None)
-
 
 def measurement_index(prefix: str, filename: str) -> int | None:
     if not filename.startswith(prefix):
@@ -198,53 +181,13 @@ def measurement_index(prefix: str, filename: str) -> int | None:
 
 
 def measurement_files(run_dir: Path, prefixes: Iterable[str]) -> dict[str, dict[int, Path]]:
-    """Group numbered reports from one directory scan, including continuous measurements."""
+    """Group the numbered reports of a run, including continuous measurements."""
     reports: dict[str, dict[int, Path]] = {prefix: {} for prefix in prefixes}
-    if not reports:
-        return reports
-    for path in run_dir.iterdir():
-        name = path.name.lower()
-        prefix = name.rstrip("0123456789")
-        if prefix not in reports:
-            continue
-        index = measurement_index(prefix, name)
-        if index is None:
-            continue
-        if not path.name.startswith(prefix):
-            # The filesystem decides if differently cased names alias a report.
-            expected = run_dir / name
-            try:
-                if not os.path.samestat(expected.lstat(), path.lstat()):
-                    continue
-            except FileNotFoundError:
-                continue
-        if index in reports[prefix]:
-            raise ValueError(f"Ambiguous measurement files for {prefix!r} step {index}.")
-        reports[prefix][index] = path
+    for path in run_dir.iterdir() if reports else ():
+        prefix = path.name.rstrip("0123456789")
+        if prefix in reports and (index := measurement_index(prefix, path.name)) is not None:
+            reports[prefix][index] = path
     return reports
-
-
-def select_output_specs(run_dir: Path, specs: tuple[OutputSpec, ...]) -> tuple[OutputSpec, ...]:
-    """Resolve explicit subset aliases after protection and before the solver runs."""
-    explicit = [s for s in specs if s.kind == "text" and not isinstance(s, _AutoMeasurement)]
-
-    def selected(family: _AutoMeasurement) -> bool:
-        for spec in explicit:
-            if family.candidate(spec):
-                path = spec.resolve_path(run_dir)
-                expected = run_dir / path.name.lower()
-                # Even a missing optional step selects the family on this volume.
-                expected.touch(exist_ok=False)
-                try:
-                    if path.exists() and expected.samefile(path):
-                        return True
-                finally:
-                    expected.unlink()
-        return False
-
-    return normalize_output_specs(
-        spec for spec in specs if not isinstance(spec, _AutoMeasurement) or not selected(spec)
-    )
 
 
 def _expanded_specs(run_dir: Path, specs: tuple[OutputSpec, ...]) -> Iterable[OutputSpec]:
@@ -255,7 +198,7 @@ def _expanded_specs(run_dir: Path, specs: tuple[OutputSpec, ...]) -> Iterable[Ou
             if files:
                 for index, path in sorted(files.items()):
                     name = spec.name if len(files) == 1 and index == 0 else f"{spec.name}[{index}]"
-                    yield OutputSpec(name, path.name, "text", _role="report")
+                    yield OutputSpec(name, path.name, "text")
                 continue
         yield spec
 
@@ -270,23 +213,15 @@ class OutputArtifact:
     text: str | None = None
 
 
-def normalize_output_specs(
-    output_specs: Iterable[OutputSpec], *, defer_aliases: bool = False,
-) -> tuple[OutputSpec, ...]:
+def normalize_output_specs(output_specs: Iterable[OutputSpec]) -> tuple[OutputSpec, ...]:
     specs = tuple(output_specs)
-    seen_names: dict[str, OutputSpec] = {}
+    names: set[str] = set()
     for spec in specs:
         if not isinstance(spec, OutputSpec):
-            raise TypeError("output_specs must contain only OutputSpec instances.")
-        previous = seen_names.get(spec.name)
-        if previous is not None:
-            if defer_aliases and (
-                (isinstance(spec, _AutoMeasurement) and spec.candidate(previous))
-                or (isinstance(previous, _AutoMeasurement) and previous.candidate(spec))
-            ):
-                continue
+            raise TypeError("outputs must contain only OutputSpec instances.")
+        if spec.name in names:
             raise ValueError(f"Duplicate output spec name: {spec.name!r}.")
-        seen_names[spec.name] = spec
+        names.add(spec.name)
     return specs
 
 

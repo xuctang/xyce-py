@@ -19,7 +19,7 @@ from .models import _copy_graph
 from .outputs import OutputSpec, _AutoMeasurement, measurement_index, normalize_output_specs
 
 if TYPE_CHECKING:
-    from .netlists import XyceProject
+    from .project import XyceProject
 
 
 @dataclass(frozen=True)
@@ -140,20 +140,17 @@ class _Deck:
         return self._declarations.prints
 
     def to_project(
-        self,
-        name: str,
-        simulation_directives: Iterable[object],
-        output_specs: Iterable[OutputSpec] = (),
+        self, directives: Iterable[object], outputs: Iterable[OutputSpec] = (),
     ) -> XyceProject:
         """Append native analysis directives and one .END to the selected body.
 
         Explicit text outputs for a measurement family select just those reports.
         """
-        from .netlists import XyceProject
+        from .project import XyceProject
 
-        items = owned_items(simulation_directives, "simulation_directives")
+        items = owned_items(directives, "directives")
         if not items:
-            raise ValueError("simulation_directives must be a non-empty iterable.")
+            raise ValueError("directives must be a non-empty iterable.")
         body = self._declarations
         tail = _render_directives(items, self.user_to_spice_node, body.analysis, body)
         validate_directive_blocks(
@@ -161,8 +158,7 @@ class _Deck:
             managed_measurements=tail.measurements,
         )
         return XyceProject(
-            name, "\n".join((*self.lines, *tail.blocks, ".END")) + "\n",
-            output_specs=_project_outputs(output_specs, tail),
+            "\n".join((*self.lines, *tail.blocks, ".END")) + "\n", _project_outputs(outputs, tail),
         )
 
 
@@ -223,9 +219,8 @@ class _NetlistCompiler:
         return NetlistBody(deck.lines, deck.user_to_spice_node, deck.spice_to_user_node,
                            deck._declarations, expanded, original)
 
-    def compile_project(self, name: str, directives: Iterable[object],
-                        specs: Iterable[OutputSpec]) -> XyceProject:
-        return self._render(self.graph).to_project(name, directives, specs)
+    def compile_project(self, directives: Iterable[object], outputs: Iterable[OutputSpec]) -> XyceProject:
+        return self._render(self.graph).to_project(directives, outputs)
 
     def _series_node(self, a: Hashable, b: Hashable, key: Hashable, index: int) -> str:
         return f"_INT_{self.names[a]}_{self.names[b]}_{key}_step{index}"

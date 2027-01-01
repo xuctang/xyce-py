@@ -5,9 +5,8 @@ from .directives import MeasureDirective, OptionsDirective, ParameterDirective, 
 from .engine import XyceProcessResult, XyceRunError, run_xyce, find_xyce_executable
 from .graph import CircuitGraph, CircuitTopologyError
 from .measurements import MeasurementResult, parse_measurements, parse_measurement_records
-from .netlists import XyceProject, XyceProjectResult
+from .project import SweepRunResult, XyceProject, XyceProjectResult
 from .outputs import OutputArtifact, OutputSpec, read_csv_output
-from .sweeps import SweepRunResult, XyceParameterSweep, XyceParameterSweepResult
 from .elements import (
     BJT, MOSFET, BehavioralSource, Capacitor, CircuitElement, CurrentSource, Diode, Inductor, NTerminalDevice,
     RawNTerminalDevice, RawTwoTerminalElement, Resistor, Subcircuit, VoltageSource,
@@ -41,8 +40,6 @@ __all__ = [
     "Subcircuit",
     "SweepRunResult",
     "VoltageSource",
-    "XyceParameterSweep",
-    "XyceParameterSweepResult",
     "XyceProcessResult",
     "XyceProject",
     "XyceProjectResult",

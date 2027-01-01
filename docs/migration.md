@@ -2,7 +2,7 @@
 
 ## Graphs and results
 
-- Use `graph.simulate(".OP")` or the OP, TRAN, AC and DC shortcuts. Replace `inplace=True` with `result.solved_graph(row=0)`. The input graph remains reusable. The selected row supplies absolute single-node voltages and complete AC real/imaginary pairs.
+- Use `graph.simulate(".OP")`, or a `.TRAN`, `.AC` or `.DC` statement, in place of the separate methods. Replace `inplace=True` with `result.solved_graph(row=0)`. The input graph remains reusable. The selected row supplies absolute single-node voltages and complete AC real/imaginary pairs.
 - Use `graph.compile_body()` in place of constructing `NetlistCompiler`. Keep that body's mapping when calling `body.to_project(...)`. Replace `add_model`, `add_options`, `add_subcircuit` and `RawDirective` with `add_directive(text)` for raw blocks.
 - Native strings use SPICE names. For graph keys, use `print_vars=lambda n: [f"V({n['out']})"]` and `g.add_measurement("TRAN", "peak", lambda n: f"MAX V({n['out']})")`. The same mapping works in a behavioral equation. A key called `N_1` can refer to a different node from the native token N_1. For native measurement text use `MeasureDirective` with a declared output. If translated labels collide, select original columns using the compiled mapping.
 - Supply solver options at construction. The compiler leaves device GMIN to Xyce unless you specify it. For an explicit conductance use `solver_params={"DEVICE": {"GMIN": "1e-8"}}` only when that value belongs to your model. Keep the model settings and Xyce version with reproducibility records.
@@ -20,12 +20,12 @@ Numeric arguments represent values. Use strings for native expressions, includin
 
 ## Selecting outputs
 
-- Use `precision=17` on a simulation shortcut when closely spaced times must remain distinct. Supply `.OPTIONS MEASURE MEASDGT=16` separately if a measurement needs extra digits. These are explicit examples. Omit them to use simulator defaults.
+- Use `simulate(..., precision=17)` when closely spaced times must remain distinct. Supply `.OPTIONS MEASURE MEASDGT=16` separately if a measurement needs extra digits. These are explicit examples. Omit them to use simulator defaults.
 - PrintDirective always requests a numeric CSV. Drop the former `output_format` argument. Use a native PRINT line and an explicit output for other formats. A single writer may have several reader aliases. Use a text output for tables with nonnumeric fields.
-- Graph measurement names must be unique within each analysis, ignoring case. Shortcuts select their own analysis, with OP using DC. When several analyses have registered measurements, specify `analysis_type="TRAN"` on `compile_body` or `compile_project` for a transient deck. Native MeasureDirective expressions still need an explicit text output.
-- An automatic graph measurement has the name `measurements` for one ordinary report. With multiple numbered files, use `result.measurements("measurements[0]")` and inspect `result.outputs` for the available step numbers. An explicit `OutputSpec.text("last", "circuit.cir.mt2")` selects just that report for TRAN. AC and DC use ma and ms respectively.
+- Graph measurement names must be unique within each analysis, ignoring case. `simulate` selects its own analysis, with OP using DC. When several analyses have registered measurements, specify `analysis_type="TRAN"` on `compile_body` or `compile_project` for a transient deck. Native MeasureDirective expressions still need an explicit text output.
+- An automatic graph measurement has the name `measurements` for one ordinary report. With multiple numbered files, use `result.measurements("measurements[0]")` and inspect `result.outputs` for the available step numbers. An explicit `OutputSpec("last", "circuit.cir.mt2", "text")` selects just that report for TRAN. AC and DC use ma and ms respectively.
 - Use `g.add_measurement("TRAN_CONT", "Edge", lambda n: f"WHEN V({n['out']})=0.5")` to collect every crossing. Read `parse_measurement_records(result.output("measurements.edge").text)` in file order. Each continuous measurement gets a separate report keyed by its lowercased name. With multiple steps, use keys like `measurements.edge[2]`. Selecting one step explicitly affects only that report family.
-- Graph measurements support TRAN (also TR), AC, DC and NOISE, plus their native continuous modes `TRAN_CONT`, `AC_CONT`, `DC_CONT` and `NOISE_CONT`. FFT measurements share the transient report. Use `compile_project` with native analysis directives for noise and FFT. For native `MeasureDirective` or raw text, declare the file explicitly, for example `OutputSpec.text("crossings", "circuit.cir_edge.mt0")`. Native failure-reporting options such as MEASFAIL can affect the reported text.
+- Graph measurements support TRAN (also TR), AC, DC and NOISE, plus their native continuous modes `TRAN_CONT`, `AC_CONT`, `DC_CONT` and `NOISE_CONT`. FFT measurements share the transient report. Use `compile_project` with native analysis directives for noise and FFT. For native `MeasureDirective` or raw text, declare the file explicitly, for example `OutputSpec("crossings", "circuit.cir_edge.mt0", "text")`. Native failure-reporting options such as MEASFAIL can affect the reported text.
 
 ## Composing a deck
 
@@ -57,18 +57,18 @@ Launch errors keep their native OS exception type. If the project has already wr
 
 Use `elapsed_sec` in place of `solve_time_sec` on results, run errors and CLI JSON. It measures elapsed process time, including launch, and excludes loading the output files. A project can have several outputs. Inspect the named artifacts on success or the retained run directory and error cause on failure.
 
-Choose `run_name` under `base_out_dir` or supply an exact `target_dir`. When cleaning a successful run, Xyce-Py removes private temporary directories recursively. In a named or caller-supplied directory, cleanup leaves unlisted files and other runs intact. An explicit selection of measurement steps limits what you read. Existing reports in the same known writer family still block execution, including after rebuilding a project from its netlist and output specifications. Use isolated directories for native decks whose includes or other commands write additional files.
+Projects have no name. Replace `base_out_dir`, `run_name` and `target_dir` with `run_dir`, which must be new or empty and keeps all files. Without it a run uses a private temporary directory, removed after loading. This replaces `keep_run_dir`. Xyce-Py never deletes files in a directory that you name. The run controls `run_dir`, `xyce_path` and `timeout` belong to the call and not to the graph. To run the text of a file, use `XyceProject(path.read_text())`.
 
 ## Independent sweeps
 
-Replace `SweepParameter` with `XyceParameterSweep.from_product(project, {"R": [100, 200]})` or pass an iterable of mappings directly. Read `run.index` and `run.parameters` instead of `SweepPoint`. Use `iter_runs(max_workers=2)` to consume in order, or `run().runs` to collect. A failed point retains its error and raises it on .result access. Keep original indices if filtering. Supply a fresh generator to repeat a one-shot input.
+Replace `SweepParameter` and sweep objects with `project.sweep(points, max_workers=2)`, where `points` is any iterable of parameter mappings. For a grid use `({"R": r, "C": c} for r, c in itertools.product(rs, cs))`. Read `run.index` and `run.parameters` instead of `SweepPoint`. Use `list(...)` to collect, or process each outcome as it arrives to bound the number of live tables. A failed point retains its error and raises it on `.result` access. With `run_dir="scan"` the files of point 3 are in `scan/3`.
 
-For large scans, use `iter_runs(keep_run_dirs=False)` and process each outcome as it arrives. This bounds the number of live tables and removes successful private run directories after loading the declared files. Keep the default if you need the original CSV tokens, undeclared outputs or a copy of each deck. Input line endings are preserved when inserting the parameter declarations.
+The values of a point replace top-level `.PARAM` and `.GLOBAL_PARAM` definitions of the same name, in the deck and in included files, and dependent parameters follow. A parameter defined inside a subcircuit keeps its local value. A parameter that the deck uses without defining it is also allowed.
 
 A normal `runs.close()` waits for active points. An interrupt raised while the generator is running stops its solver processes. If the interrupt occurs while you are processing a yielded point, forward it to the suspended generator to stop the remaining work and propagate the interrupt.
 
 ```python
-runs = sweep.iter_runs(max_workers=2)
+runs = project.sweep(points, max_workers=2)
 for point in runs:
     try:
         process(point)

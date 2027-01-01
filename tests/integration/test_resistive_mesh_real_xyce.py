@@ -8,8 +8,8 @@ from xyce_py import CircuitGraph, Resistor, VoltageSource
 pytestmark = pytest.mark.xyce
 
 
-def test_series_expansion_and_parallel_branches_match_nodal_equations(tmp_path, xyce_path_or_skip):
-    graph = CircuitGraph(xyce_path=xyce_path_or_skip, base_out_dir=str(tmp_path))
+def test_series_expansion_and_parallel_branches_match_nodal_equations():
+    graph = CircuitGraph()
     graph.add_node("gnd", is_ground=True)
     graph.add_branch("vin", "gnd", [VoltageSource("supply", 10)])
     graph.add_branch("vin", "a", [Resistor("series1", 1000), Resistor("series2", 2000)])
@@ -18,7 +18,7 @@ def test_series_expansion_and_parallel_branches_match_nodal_equations(tmp_path, 
     graph.add_branch("b", "gnd", [Resistor("b_ground", 6000)])
     graph.add_branch("a", "b", [Resistor("bridge", 7000)])
     graph.add_branch("a", "b", [Resistor("parallel_bridge", 8000)])
-    row = graph.simulate_op().translated_waveforms().iloc[0]
+    row = graph.simulate(".OP").translated_waveforms().iloc[0]
 
     # Independently solve the two-node conductance system in siemens and amps.
     bridge = 1 / 7000 + 1 / 8000

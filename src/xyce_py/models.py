@@ -16,7 +16,7 @@ from .outputs import OutputArtifact, native_waveform_columns
 from ._solutions import node_voltage_updates_from_waveforms, translated_column_name
 
 if TYPE_CHECKING:
-    from .netlists import XyceProjectResult
+    from .project import XyceProjectResult
 
 
 def _copy_graph(graph: nx.MultiDiGraph) -> nx.MultiDiGraph:
@@ -67,7 +67,7 @@ class SolveResult:
         return self.project_result.stderr
 
     @property
-    def run_dir(self) -> Path:
+    def run_dir(self) -> Path | None:
         return self.project_result.run_dir
 
     @property

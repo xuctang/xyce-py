@@ -3,7 +3,6 @@ from __future__ import annotations
 from collections.abc import Callable, Hashable, Iterable, Mapping
 from copy import deepcopy
 from os import PathLike
-from pathlib import Path
 from typing import cast
 
 import networkx as nx
@@ -21,7 +20,7 @@ from .directives import (
 )
 from .elements import CircuitElement, NTerminalDevice, NodeRenderer
 from .models import SolveResult
-from .netlists import XyceProject
+from .project import XyceProject
 from .outputs import OutputSpec
 
 
@@ -57,14 +56,9 @@ class CircuitGraph:
     """
 
     def __init__(
-        self,
-        xyce_path: str | PathLike[str] | None = None,
-        base_out_dir: Path | str = "_xyce_runs",
-        solver_params: Mapping[str, Mapping[str, object]] | None = None,
+        self, *, solver_params: Mapping[str, Mapping[str, object]] | None = None,
     ) -> None:
         self.G: nx.MultiDiGraph = nx.MultiDiGraph()
-        self.xyce_path = xyce_path
-        self.base_out_dir = Path(base_out_dir).resolve()
         self._options = _normalize_solver_params(solver_params)
         self._spice_directives: list[object] = []
 
@@ -176,27 +170,31 @@ class CircuitGraph:
         return _NetlistCompiler(self.G, (*self._options, *self._spice_directives), analysis_type)
 
     def compile_project(
-        self, name: str, simulation_directives: Iterable[object], output_specs: Iterable[OutputSpec] = (),
+        self, directives: Iterable[object], outputs: Iterable[OutputSpec] = (),
         *, analysis_type: str | None = None,
     ) -> XyceProject:
         """Compile a project without snapshots. Select analysis_type for mixed measurements."""
-        return self._compiler(analysis_type).compile_project(name, simulation_directives, output_specs)
+        return self._compiler(analysis_type).compile_project(directives, outputs)
 
     def simulate(
         self,
-        analysis_cmd: str,
+        analysis: str,
         *,
         print_vars: PrintVariables | None = None,
-        output_specs: Iterable[OutputSpec] = (),
-        keep_run_dir: bool = False,
-        timeout: float | None = None,
+        outputs: Iterable[OutputSpec] = (),
         precision: int | None = None,
+        run_dir: str | PathLike[str] | None = None,
+        xyce_path: str | PathLike[str] | None = None,
+        timeout: float | None = None,
     ) -> SolveResult:
-        """Run one OP, TRAN, AC, or DC analysis and return graph snapshots."""
-        analysis_cmd = _validate_non_empty_string(analysis_cmd, "analysis_cmd").strip()
-        analysis_type = analysis_cmd.split(maxsplit=1)[0].upper()
+        """Run one .OP, .TRAN, .AC or .DC statement and return graph snapshots.
+
+        ``run_dir``, ``xyce_path`` and ``timeout`` have the meaning of XyceProject.run.
+        """
+        analysis = _validate_non_empty_string(analysis, "analysis").strip()
+        analysis_type = analysis.split(maxsplit=1)[0].upper()
         if analysis_type not in {".OP", ".TRAN", ".AC", ".DC"}:
-            raise ValueError("analysis_cmd must start with one of: .OP, .TRAN, .AC, .DC.")
+            raise ValueError("analysis must start with one of: .OP, .TRAN, .AC, .DC.")
         print_type = measurement_family(analysis_type[1:])
         body = self._compiler(print_type).compile_body(standalone=False)
         variables: Iterable[str]
@@ -207,100 +205,16 @@ class CircuitGraph:
         else:
             variables = print_vars
         project = body.to_project(
-            f"simulate_{analysis_type[1:].lower()}",
-            [analysis_cmd, PrintDirective(print_type, variables, precision=precision)],
-            output_specs,
+            [analysis, PrintDirective(print_type, variables, precision=precision)], outputs,
         )
-        result = project.run(
-            xyce_path=self.xyce_path,
-            base_out_dir=self.base_out_dir,
-            keep_run_dir=keep_run_dir,
-            timeout=timeout,
-        )
+        result = project.run(run_dir=run_dir, xyce_path=xyce_path, timeout=timeout)
         return SolveResult(
             original_graph=body.original_graph,
             expanded_graph=body.expanded_graph,
-            netlist=project.netlist_content,
+            netlist=project.netlist,
             spice_to_user_node=body.spice_to_user_node,
             project_result=result,
         )
-
-    def simulate_op(
-        self,
-        print_vars: PrintVariables | None = None,
-        output_specs: Iterable[OutputSpec] = (),
-        keep_run_dir: bool = False,
-        *,
-        timeout: float | None = None,
-        precision: int | None = None,
-    ) -> SolveResult:
-        """Run an operating point analysis."""
-        return self.simulate(".OP", print_vars=print_vars, output_specs=output_specs,
-                             keep_run_dir=keep_run_dir, timeout=timeout, precision=precision)
-
-    def simulate_transient(
-        self,
-        step: str,
-        stop: str,
-        start: str = "0",
-        print_vars: PrintVariables | None = None,
-        output_specs: Iterable[OutputSpec] = (),
-        keep_run_dir: bool = False,
-        *,
-        timeout: float | None = None,
-        precision: int | None = None,
-    ) -> SolveResult:
-        """Run a transient analysis with an optional output start time."""
-        step = _validate_non_empty_string(step, "step")
-        stop = _validate_non_empty_string(stop, "stop")
-        start = _validate_non_empty_string(start, "start")
-        command = f".TRAN {step} {stop}" + (f" {start}" if start != "0" else "")
-        return self.simulate(command, print_vars=print_vars, output_specs=output_specs,
-                             keep_run_dir=keep_run_dir, timeout=timeout, precision=precision)
-
-    def simulate_ac(
-        self,
-        sweep_type: str,
-        points: str,
-        start_freq: str,
-        stop_freq: str,
-        print_vars: PrintVariables | None = None,
-        output_specs: Iterable[OutputSpec] = (),
-        keep_run_dir: bool = False,
-        *,
-        timeout: float | None = None,
-        precision: int | None = None,
-    ) -> SolveResult:
-        """Run a native AC sweep."""
-        values = [
-            _validate_non_empty_string(value, name)
-            for value, name in ((sweep_type, "sweep_type"), (points, "points"),
-                                (start_freq, "start_freq"), (stop_freq, "stop_freq"))
-        ]
-        return self.simulate(".AC " + " ".join(values), print_vars=print_vars,
-                             output_specs=output_specs, keep_run_dir=keep_run_dir, timeout=timeout, precision=precision)
-
-    def simulate_dc(
-        self,
-        source_name: str,
-        start: str,
-        stop: str,
-        step: str,
-        print_vars: PrintVariables | None = None,
-        output_specs: Iterable[OutputSpec] = (),
-        keep_run_dir: bool = False,
-        *,
-        timeout: float | None = None,
-        precision: int | None = None,
-    ) -> SolveResult:
-        """Run a native DC source sweep."""
-        values = [
-            _validate_non_empty_string(value, name)
-            for value, name in ((source_name, "source_name"), (start, "start"),
-                                (stop, "stop"), (step, "step"))
-        ]
-        return self.simulate(".DC " + " ".join(values), print_vars=print_vars,
-                             output_specs=output_specs, keep_run_dir=keep_run_dir, timeout=timeout, precision=precision)
 
     def _validate_ground(self) -> None:
         grounds = [node for node, data in self.G.nodes(data=True) if data.get("is_ground") is True]

@@ -4,27 +4,21 @@ import argparse
 import json
 from pathlib import Path
 import sys
-from typing import Sequence, TextIO
+from typing import Sequence
 
 from .engine import XyceRunError
-from .netlists import XyceProject, XyceProjectResult
-from .outputs import OutputArtifact, OutputSpec
+from .outputs import OutputArtifact, OutputKind, OutputSpec
+from .project import XyceProject, XyceProjectResult
 
-
-def _build_output_specs(args: argparse.Namespace) -> tuple[OutputSpec, ...]:
-    return (
-        *(OutputSpec.csv(name, path) for name, path in args.csv_output),
-        *(OutputSpec.text(name, path) for name, path in args.text_output),
-        *(OutputSpec.csv(name, path, required=False) for name, path in args.optional_csv_output),
-        *(OutputSpec.text(name, path, required=False) for name, path in args.optional_text_output),
-    )
+_OUTPUT_OPTIONS: dict[str, tuple[OutputKind, bool]] = {
+    "csv_output": ("csv", True), "text_output": ("text", True),
+    "optional_csv_output": ("csv", False), "optional_text_output": ("text", False),
+}
 
 
 def _summarize_output(artifact: OutputArtifact) -> dict[str, object]:
     summary: dict[str, object] = {
-        "exists": artifact.exists,
-        "kind": artifact.spec.kind,
-        "path": str(artifact.path),
+        "exists": artifact.exists, "kind": artifact.spec.kind, "path": artifact.spec.path,
         "required": artifact.spec.required,
     }
     if artifact.frame is not None:
@@ -35,103 +29,46 @@ def _summarize_output(artifact: OutputArtifact) -> dict[str, object]:
     return summary
 
 
-def _summarize_result(project: XyceProject, result: XyceProjectResult) -> dict[str, object]:
+def _summarize_result(result: XyceProjectResult) -> dict[str, object]:
     return {
-        "netlist_path": str(result.netlist_path),
-        "outputs": {
-            name: _summarize_output(artifact)
-            for name, artifact in result.outputs.items()
-        },
-        "project": project.name,
-        "run_dir": str(result.run_dir),
         "elapsed_sec": result.elapsed_sec,
+        "outputs": {name: _summarize_output(artifact) for name, artifact in result.outputs.items()},
+        "run_dir": None if result.run_dir is None else str(result.run_dir),
         "stderr": result.stderr,
         "stdout": result.stdout,
     }
 
 
-def _run_command(args: argparse.Namespace, stdout: TextIO) -> int:
-    project = XyceProject.from_file(
-        args.netlist,
-        name=args.name,
-        output_specs=_build_output_specs(args),
-    )
-    result = project.run(
-        xyce_path=args.xyce_path,
-        base_out_dir=args.base_out_dir,
-        run_name=args.run_name,
-        target_dir=args.target_dir,
-        keep_run_dir=not args.discard_run_dir,
-        timeout=args.timeout,
-    )
-    print(json.dumps(_summarize_result(project, result), sort_keys=True), file=stdout)
-    return 0
-
-
-def build_parser() -> argparse.ArgumentParser:
+def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="xyce-py", description="Run Xyce netlists through xyce-py.")
-    subparsers = parser.add_subparsers(dest="command", required=True)
-
-    run_parser = subparsers.add_parser("run", help="Run a project copy of a Xyce netlist file.")
-    run_parser.add_argument("netlist", type=Path, help="Path to the Xyce netlist file.")
-    run_parser.add_argument("--name", help="Project name. Defaults to the netlist file stem.")
-    run_parser.add_argument("--xyce-path", help="Path to the Xyce executable. Defaults to auto-detection.")
-    run_parser.add_argument("--base-out-dir", default="_xyce_runs", help="Base output directory.")
-    destination = run_parser.add_mutually_exclusive_group()
-    destination.add_argument("--run-name", help="Run directory name under --base-out-dir.")
-    destination.add_argument("--target-dir", type=Path, help="Exact run directory. Overrides --base-out-dir.")
-    run_parser.add_argument("--timeout", type=float, help="Optional Xyce subprocess timeout in seconds.")
-    run_parser.add_argument(
-        "--discard-run-dir",
-        action="store_true",
-        help="Remove declared artifacts after parsing outputs.",
-    )
-    run_parser.add_argument(
-        "--csv-output",
-        action="append",
-        default=[],
-        metavar=("NAME", "PATH"),
-        nargs=2,
-        help="Declare a required CSV output file.",
-    )
-    run_parser.add_argument(
-        "--text-output",
-        action="append",
-        default=[],
-        metavar=("NAME", "PATH"),
-        nargs=2,
-        help="Declare a required text output file.",
-    )
-    run_parser.add_argument(
-        "--optional-csv-output",
-        action="append",
-        default=[],
-        metavar=("NAME", "PATH"),
-        nargs=2,
-        help="Declare an optional CSV output file.",
-    )
-    run_parser.add_argument(
-        "--optional-text-output",
-        action="append",
-        default=[],
-        metavar=("NAME", "PATH"),
-        nargs=2,
-        help="Declare an optional text output file.",
-    )
-    run_parser.set_defaults(command_handler=_run_command)
+    commands = parser.add_subparsers(dest="command", required=True)
+    run = commands.add_parser("run", help="Run a copy of a Xyce netlist and print a JSON summary.")
+    run.add_argument("netlist", type=Path, help="Path to the Xyce netlist file.")
+    run.add_argument("--run-dir", type=Path, help="New or empty directory that keeps the files of the run.")
+    run.add_argument("--xyce-path", help="Path to the Xyce executable. Defaults to auto-detection.")
+    run.add_argument("--timeout", type=float, help="Solver timeout in seconds.")
+    for name, (kind, required) in _OUTPUT_OPTIONS.items():
+        run.add_argument(
+            "--" + name.replace("_", "-"), action="append", default=[], nargs=2, metavar=("NAME", "PATH"),
+            help=f"Declare {'a required' if required else 'an optional'} {kind} output file.",
+        )
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = build_parser()
-    args = parser.parse_args(argv)
+    args = _build_parser().parse_args(argv)
     try:
-        return args.command_handler(args, sys.stdout)
+        project = XyceProject(args.netlist.read_text(encoding="utf-8"), tuple(
+            OutputSpec(name, path, kind, required)
+            for option, (kind, required) in _OUTPUT_OPTIONS.items()
+            for name, path in getattr(args, option)
+        ))
+        result = project.run(run_dir=args.run_dir, xyce_path=args.xyce_path, timeout=args.timeout)
     except XyceRunError as exc:
-        print(str(exc), file=sys.stderr)
-        if exc.run_dir is not None:
-            print(f"Retained run directory: {exc.run_dir}", file=sys.stderr)
+        print(exc, f"Retained run directory: {exc.run_dir}", sep="\n", file=sys.stderr)
         return exc.returncode or 1
-    except (OSError, ValueError, TypeError) as exc:
-        print(str(exc), *getattr(exc, "__notes__", ()), sep="\n", file=sys.stderr)
+    except (OSError, ValueError) as exc:
+        print(exc, *getattr(exc, "__notes__", ()), sep="\n", file=sys.stderr)
         return 1
+    print(json.dumps(_summarize_result(result), sort_keys=True))
+    return 0

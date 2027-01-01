@@ -21,9 +21,9 @@ def _documented_analysis_specs():
     return namespace
 
 
-def test_documented_hb_directives_run_periodic_divider(tmp_path, xyce_path_or_skip):
+def test_documented_hb_directives_run_periodic_divider():
     specs = _documented_analysis_specs()
-    project = XyceProject("documented-hb", "\n".join([
+    project = XyceProject("\n".join([
         "* HB divider",
         "V1 in 0 SIN(0 1 1e9)",
         "R1 in out 1000",
@@ -32,8 +32,8 @@ def test_documented_hb_directives_run_periodic_divider(tmp_path, xyce_path_or_sk
         specs["hb_options"],
         ".PRINT HB_FD FORMAT=CSV FILE=hb.csv V(in) V(out)",
         ".END",
-    ]), (OutputSpec.csv("harmonics", "hb.csv"),))
-    result = project.run(xyce_path=xyce_path_or_skip, base_out_dir=tmp_path)
+    ]), (OutputSpec("harmonics", "hb.csv"),))
+    result = project.run()
     frame = result.output("harmonics").frame
     assert list(frame["FREQ"]) == [index * 1e9 for index in range(-5, 6)]
     for _, row in frame.iterrows():
@@ -45,9 +45,9 @@ def test_documented_hb_directives_run_periodic_divider(tmp_path, xyce_path_or_sk
         assert output == pytest.approx(expected / 2, abs=1e-8)
 
 
-def test_documented_step_directive_runs_every_divider_value(tmp_path, xyce_path_or_skip):
+def test_documented_step_directive_runs_every_divider_value():
     specs = _documented_analysis_specs()
-    project = XyceProject("documented-step", "\n".join([
+    project = XyceProject("\n".join([
         "* stepped divider",
         ".PARAM RLOAD=1000",
         "V1 in 0 10",
@@ -57,8 +57,8 @@ def test_documented_step_directive_runs_every_divider_value(tmp_path, xyce_path_
         specs["step"],
         ".PRINT DC FORMAT=CSV FILE=step.csv V(out) {RLOAD}",
         ".END",
-    ]), (OutputSpec.csv("steps", "step.csv"),))
-    result = project.run(xyce_path=xyce_path_or_skip, base_out_dir=tmp_path)
+    ]), (OutputSpec("steps", "step.csv"),))
+    result = project.run()
     frame = result.output("steps").frame
     assert list(frame["{RLOAD}"]) == list(range(1000, 10001, 1000))
     for _, row in frame.iterrows():

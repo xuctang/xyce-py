@@ -9,7 +9,7 @@ pytestmark = pytest.mark.unit
 
 
 def _build_ladder() -> CircuitGraph:
-    circuit = CircuitGraph(xyce_path="Xyce")
+    circuit = CircuitGraph()
     circuit.add_node("gnd", is_ground=True)
     circuit.add_branch("vin", "gnd", [VoltageSource("src", 10.0)])
 
@@ -52,14 +52,12 @@ def test_ladder_compile_is_stable_across_repeated_runs():
     assert not _hidden_nodes(circuit.G)
 
 
-def test_ladder_simulate_is_stable_and_does_not_leak_internal_state(xyce_stub, tmp_path):
+def test_ladder_simulate_is_stable_and_does_not_leak_internal_state(xyce_stub):
     circuit = _build_ladder()
-    circuit.xyce_path = xyce_stub
-    circuit.base_out_dir = tmp_path / 'runs'
 
     baseline_node_count = len(circuit.G.nodes)
     baseline_edge_count = len(circuit.G.edges)
-    results = [circuit.simulate(".OP", print_vars=["V(N_1)", "V(N_2)", "V(N_3)"]) for _ in range(3)]
+    results = [circuit.simulate(".OP", print_vars=["V(N_1)", "V(N_2)", "V(N_3)"], xyce_path=xyce_stub) for _ in range(3)]
 
     assert all(result.netlist == results[0].netlist for result in results[1:])
     assert all(result.spice_to_user_node == results[0].spice_to_user_node for result in results[1:])

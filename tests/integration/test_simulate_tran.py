@@ -10,17 +10,14 @@ from xyce_py import Capacitor, CircuitGraph, Inductor, Resistor, VoltageSource
 pytestmark = pytest.mark.xyce
 
 
-def test_simulate_tran_rc_charge_real_xyce(tmp_path, xyce_path_or_skip):
-    circuit = CircuitGraph(
-        xyce_path=xyce_path_or_skip, base_out_dir=str(tmp_path),
-        solver_params={"TIMEINT": {"RELTOL": "1e-7", "ABSTOL": "1e-10"}},
-    )
+def test_simulate_tran_rc_charge_real_xyce():
+    circuit = CircuitGraph(solver_params={"TIMEINT": {"RELTOL": "1e-7", "ABSTOL": "1e-10"}})
     circuit.add_node("gnd", is_ground=True)
     circuit.add_branch("vin", "gnd", [VoltageSource("src", 0.0, transient="PULSE(0 1 0 1u 1u 10m 20m)")])
     circuit.add_branch("vin", "vout", [Resistor("r1", 1000)])
     circuit.add_branch("vout", "gnd", [Capacitor("c1", "1u")])
 
-    translated = circuit.simulate_transient("1u", "5m").translated_waveforms()
+    translated = circuit.simulate(".TRAN 1u 5m").translated_waveforms()
 
     assert "TIME" in translated.columns
     assert "V(vout)" in translated.columns
@@ -37,27 +34,27 @@ def test_simulate_tran_rc_charge_real_xyce(tmp_path, xyce_path_or_skip):
         assert row["V(vout)"] == pytest.approx(expected, rel=0, abs=1e-5)
 
 
-def test_simulate_tran_rl_step_real_xyce(tmp_path, xyce_path_or_skip):
-    circuit = CircuitGraph(xyce_path=xyce_path_or_skip, base_out_dir=str(tmp_path))
+def test_simulate_tran_rl_step_real_xyce():
+    circuit = CircuitGraph()
     circuit.add_node("gnd", is_ground=True)
     circuit.add_branch("vin", "gnd", [VoltageSource("src", 0.0, transient="PULSE(0 1 0 1u 1u 10u 20u)")])
     circuit.add_branch("vin", "vout", [Inductor("l1", "1m")])
     circuit.add_branch("vout", "gnd", [Resistor("r1", 100)])
 
-    translated = circuit.simulate_transient("1u", "20u").translated_waveforms()
+    translated = circuit.simulate(".TRAN 1u 20u").translated_waveforms()
 
     assert "V(vout)" in translated.columns
     assert translated["V(vout)"].iloc[-1] > translated["V(vout)"].iloc[0]
 
 
-def test_simulate_tran_pulse_source_with_start_offset_real_xyce(tmp_path, xyce_path_or_skip):
-    circuit = CircuitGraph(xyce_path=xyce_path_or_skip, base_out_dir=str(tmp_path))
+def test_simulate_tran_pulse_source_with_start_offset_real_xyce():
+    circuit = CircuitGraph()
     circuit.add_node("gnd", is_ground=True)
     circuit.add_branch("vin", "gnd", [VoltageSource("src", 0.0, transient="PULSE(0 1 5u 1u 1u 10u 25u)")])
     circuit.add_branch("vin", "vout", [Resistor("r1", 1000)])
     circuit.add_branch("vout", "gnd", [Capacitor("c1", "1n")])
 
-    translated = circuit.simulate_transient("1u", "25u").translated_waveforms()
+    translated = circuit.simulate(".TRAN 1u 25u").translated_waveforms()
 
     assert translated["V(vout)"].iloc[0] == pytest.approx(0.0, abs=1e-3)
     before = translated.loc[translated.TIME < 5e-6, "V(vout)"]
@@ -67,8 +64,8 @@ def test_simulate_tran_pulse_source_with_start_offset_real_xyce(tmp_path, xyce_p
     assert translated["V(vout)"].iloc[-1] < 1e-3
 
 
-def test_simulate_tran_collects_measurement_output_real_xyce(tmp_path, xyce_path_or_skip):
-    circuit = CircuitGraph(xyce_path=xyce_path_or_skip, base_out_dir=str(tmp_path))
+def test_simulate_tran_collects_measurement_output_real_xyce():
+    circuit = CircuitGraph()
     circuit.add_node("gnd", is_ground=True)
     circuit.add_branch(
         "vin",
@@ -79,11 +76,7 @@ def test_simulate_tran_collects_measurement_output_real_xyce(tmp_path, xyce_path
     circuit.add_branch("vout", "gnd", [Capacitor("c1", "1n")])
     circuit.add_measurement("TRAN", "max_out", lambda n: f"MAX V({n['vout']})")
 
-    result = circuit.simulate_transient(
-        "1n",
-        "20n",
-        keep_run_dir=True,
-    )
+    result = circuit.simulate(".TRAN 1n 20n")
     measurements = result.measurements()
 
     assert "MAX_OUT" in measurements

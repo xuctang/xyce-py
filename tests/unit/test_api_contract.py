@@ -12,7 +12,7 @@ def test_top_level_interface():
     MeasurementResult parse_measurements parse_measurement_records
     XyceProject XyceProjectResult
     OutputArtifact OutputSpec read_csv_output
-    SweepRunResult XyceParameterSweep XyceParameterSweepResult
+    SweepRunResult
     BJT MOSFET BehavioralSource Capacitor CircuitElement CurrentSource Diode Inductor NTerminalDevice RawNTerminalDevice RawTwoTerminalElement Resistor SolveResult Subcircuit VoltageSource""".split())
     assert set(xyce_py.__all__) == expected
     assert all(getattr(xyce_py, name) is not None for name in expected)
