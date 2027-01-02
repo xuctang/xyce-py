@@ -1,5 +1,6 @@
 use std::{
     collections::BTreeMap,
+    ffi::OsString,
     fs, io,
     path::{Path, PathBuf},
 };
@@ -24,6 +25,8 @@ pub enum OutputKind {
 pub struct OutputSpec {
     name: String,
     path: String,
+    /// What Xyce writes for the path.
+    file: PathBuf,
     kind: OutputKind,
     required: bool,
     exclusive: bool,
@@ -45,6 +48,7 @@ impl OutputSpec {
         check_output_path(&path)?;
         Ok(Self {
             name,
+            file: written_name(&path).into(),
             path,
             kind,
             required: true,
@@ -72,19 +76,19 @@ impl OutputSpec {
     }
 
     pub(crate) fn folder(&self) -> &Path {
-        Path::new(&self.path).parent().unwrap_or(Path::new(""))
+        self.file.parent().unwrap_or(Path::new(""))
     }
 
     /// The file and its kind, by which two names of one file are recognized. A
     /// measurement path is no file of its own.
     pub(crate) fn identity(&self, directory: &Path) -> Option<(PathBuf, OutputKind)> {
-        let file = fs::canonicalize(directory.join(&self.path)).ok()?;
+        let file = fs::canonicalize(directory.join(&self.file)).ok()?;
         Some((file, self.kind))
     }
 
     /// Load the file. `None` is an optional file that was not written.
     pub(crate) fn load(&self, directory: &Path) -> Result<Option<Output>, OutputError> {
-        let path = directory.join(&self.path);
+        let path = directory.join(&self.file);
         let output = match self.kind {
             OutputKind::Waveforms => Waveforms::read(&path).map(Output::Waveforms),
             OutputKind::Text => read_text(&path).map(Output::Text),
@@ -105,6 +109,33 @@ impl OutputSpec {
             output => output.map(Some),
         }
     }
+}
+
+/// The name under which Windows stores a file that Xyce opens by `path`.
+///
+/// Xyce hands the bytes of its netlist to the narrow file functions of C. These read
+/// them in the code page of the system, which is rarely the UTF-8 of the netlist.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn written_name(path: &str) -> OsString {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::Globalization::{CP_ACP, MultiByteToWideChar};
+
+    let Ok(length) = i32::try_from(path.len()) else {
+        return path.into();
+    };
+    // No code page gives more UTF-16 units than it reads bytes.
+    let mut name = vec![0; path.len()];
+    // SAFETY: both lengths are those of the live buffers.
+    let written =
+        unsafe { MultiByteToWideChar(CP_ACP, 0, path.as_ptr(), length, name.as_mut_ptr(), length) };
+    OsString::from_wide(&name[..written as usize])
+}
+
+/// Other systems store the bytes of the name.
+#[cfg(not(windows))]
+fn written_name(path: &str) -> OsString {
+    path.into()
 }
 
 /// The path, without the step number, of the report that holds a measurement.
@@ -145,7 +176,7 @@ pub(crate) fn prepare(
     let is_file = |spec: &OutputSpec| spec.kind != OutputKind::Measurements;
     for spec in outputs {
         let path = if is_file(spec) {
-            Path::new(&spec.path)
+            &spec.file
         } else {
             spec.folder()
         };
@@ -159,7 +190,7 @@ pub(crate) fn prepare(
     }
     let mut trial = Created::default();
     for spec in outputs.iter().filter(|spec| is_file(spec)) {
-        let path = directory.join(&spec.path);
+        let path = directory.join(&spec.file);
         if path.is_dir() {
             return Err(invalid(spec, "is also the folder of an output"));
         }
@@ -354,6 +385,34 @@ mod tests {
         let reports = OutputSpec::new("m", "circuit.cir", OutputKind::Measurements).unwrap();
         check(&[reports, waves("b/circuit.cir")]).unwrap();
         assert_eq!(fs::read_dir(root).unwrap().count(), 0);
+    }
+
+    /// Xyce opens its files with the narrow functions of C.
+    #[test]
+    #[allow(unsafe_code)]
+    fn a_file_is_found_under_the_name_that_c_gives_it() {
+        use std::ffi::{CString, c_char, c_int, c_void};
+        unsafe extern "C" {
+            fn fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
+            fn fclose(file: *mut c_void) -> c_int;
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        for path in ["a.txt", "\u{f6}/o\u{308}.txt"] {
+            let spec = OutputSpec::new("a", path, OutputKind::Text).unwrap();
+            let mut created = Created::default();
+            prepare(std::slice::from_ref(&spec), root, &mut created).unwrap();
+            created.keep();
+            let full = CString::new(format!("{}/{path}", root.display())).unwrap();
+            // SAFETY: both strings end with a zero, and only an open file is closed.
+            unsafe {
+                let file = fopen(full.as_ptr(), c"w".as_ptr());
+                assert!(!file.is_null(), "{path}");
+                fclose(file);
+            }
+            let found = spec.load(root).unwrap();
+            assert_eq!(found, Some(Output::Text(String::new())), "{path}");
+        }
     }
 
     #[test]

@@ -195,6 +195,9 @@ Several outputs may read one file. ``exclusive`` says that one statement writes 
 file alone, as a PrintDirective does. A run refuses two exclusive outputs when they
 are one file where it runs, and every output that is the netlist itself.
 
+On Windows, Xyce stores a path outside ASCII under other characters, such as ``Ã¶`` for
+``ö``. A run finds the file there.
+
 
 ### `ParameterDirective`
 

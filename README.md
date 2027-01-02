@@ -130,7 +130,7 @@ To solve one point again, sweep it alone with `project.sweep([run.parameters])`.
 
 To end a sweep early, leave the `with` block or call `runs.close()`, which lets the running points finish, or call `runs.stop()`, which stops them at once. An error in the block or an invalid point stops them too.
 
-A project runs its text as `circuit.cir` in the run directory, so give includes as absolute paths. `run_xyce` runs a file with its own name, relative includes and working directory. Check the return code before using partial files. A netlist can write files beyond the declared outputs, so use netlists that you trust.
+A project runs its text as `circuit.cir` in the run directory, so give includes as absolute paths. On Windows, Xyce finds them only under ASCII paths. `run_xyce` runs a file with its own name, relative includes and working directory. Check the return code before using partial files. A netlist can write files beyond the declared outputs, so use netlists that you trust.
 
 From the shell, run `xyce-py run model.cir --csv-output waves wave.csv` for a netlist that prints to wave.csv. Add `--run-dir runs/a` to keep the files of a successful run. `xyce-py run --help` shows the options for text, measurements and optional files.
 

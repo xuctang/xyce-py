@@ -65,7 +65,7 @@ import csv
 from pathlib import Path
 import re
 import sys
-text = Path(sys.argv[-1]).read_text()
+text = Path(sys.argv[-1]).read_text(encoding="utf-8")
 print("solver stdout")
 print("solver stderr", file=sys.stderr)
 if ".FAIL" in text:
@@ -75,6 +75,9 @@ voltage = float(match.group(1)) if match else 1.0
 for line in text.splitlines():
     if line.upper().startswith(".PRINT"):
         output = re.search(r"FILE=(\S+)", line).group(1)
+        if sys.platform == "win32":
+            # Xyce opens files with the narrow functions of C.
+            output = output.encode().decode("mbcs", "replace")
         variables = re.sub(r"^.*?FILE=\S+\s+(?:PRECISION=\d+\s+)?", "", line).split()
         target = Path(output)
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -99,7 +102,7 @@ def python_solver(tmp_path):
     path = tmp_path / "python_solver.py"
     path.write_text(f"#!{sys.executable}\n" + r'''
 import sys
-lines = open(sys.argv[-1]).read().split("\n")[1:]
+lines = open(sys.argv[-1], encoding="utf-8").read().split("\n")[1:]
 P = {}
 for line in lines:
     if line.startswith(".PARAM "):
