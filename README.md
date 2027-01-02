@@ -18,7 +18,7 @@ Build a circuit in Python, run [Sandia Xyce](https://xyce.sandia.gov/), and read
 python -m pip install "xyce-py>=2,<3"
 ```
 
-Use Python 3.11 or newer. Wheels exist for Linux (x86-64, ARM), macOS (Apple silicon, Intel) and Windows (x86-64). Elsewhere, and for `python -m pip install .` in a checkout, pip builds the package with [Rust](https://rustup.rs/) 1.101 or newer. The [changelog](https://github.com/xuctang/xyce-py/blob/v2.0.0/CHANGELOG.md) lists what replaces the 1.x interface.
+Use Python 3.11 or newer. Wheels exist for Linux (x86-64, ARM), macOS (Apple silicon, Intel) and Windows (x86-64). Elsewhere, and for `python -m pip install .` in a checkout, pip builds the package with [Rust](https://rustup.rs/) 1.95 or newer. The [changelog](https://github.com/xuctang/xyce-py/blob/v2.0.0/CHANGELOG.md) lists what replaces the 1.x interface.
 
 ## Quick Start
 

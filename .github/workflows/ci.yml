@@ -105,6 +105,11 @@ jobs:
         with:
           command: sdist
           args: --out dist
+      - name: Use the oldest Rust that Cargo.toml promises to users
+        run: |
+          version=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
+          rustup toolchain install "$version" --profile minimal
+          echo "RUSTUP_TOOLCHAIN=$version" >> "$GITHUB_ENV"
       - run: python -m pip install "$(echo dist/*.tar.gz)[test]"
       - run: python -m pytest -q -m "not xyce"
       - uses: actions/upload-artifact@v4
