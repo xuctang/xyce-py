@@ -107,8 +107,15 @@ def test_solver_alias_survives_path_lookup_and_working_directory_change(monkeypa
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX path traversal errors")
 def test_invalid_paths_are_not_normalized_into_valid_launches(tmp_path):
-    with pytest.raises(NotADirectoryError):
-        run_xyce(["-V"], xyce_path=sys.executable + "/")
+    def outcome(launch):
+        try:
+            return launch().returncode
+        except OSError as error:
+            return type(error)
+
+    # The path reaches the system as written. Most refuse the slash, but macOS 15 on Intel launches the program.
+    program = sys.executable + "/"
+    assert outcome(lambda: run_xyce(["-V"], xyce_path=program)) == outcome(lambda: subprocess.run([program, "-V"]))
     with pytest.raises(FileNotFoundError):
         run_xyce(["-V"], xyce_path=sys.executable, cwd=tmp_path / "missing" / "..")
     with pytest.raises(FileNotFoundError):
