@@ -60,12 +60,13 @@ def test_missing_explicit_executable_does_not_fall_back(tmp_path):
         run_xyce([], xyce_path=str(tmp_path / "missing"))
 
 
-def test_native_launch_errors_propagate(tmp_path):
-    missing = tmp_path / "missing"
-    with pytest.raises(OSError) as native:
-        subprocess.run([sys.executable, "-V"], cwd=missing, check=True)
-    with pytest.raises(type(native.value)):
-        run_xyce(["-V"], xyce_path=sys.executable, cwd=missing)
+def test_unusable_working_directory_is_named_on_every_system(tmp_path):
+    # subprocess on Windows calls a missing directory NotADirectoryError.
+    file = tmp_path / "file"
+    file.touch()
+    for cwd, error in [(tmp_path / "missing", FileNotFoundError), (file, NotADirectoryError)]:
+        with pytest.raises(error, match=cwd.name):
+            run_xyce(["-V"], xyce_path=sys.executable, cwd=cwd)
 
 
 def test_direct_execution_rejects_string_arguments():

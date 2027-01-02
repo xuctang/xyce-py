@@ -322,12 +322,18 @@ fn nothing_starts_after_an_interrupt() {
 }
 
 fn a_missing_directory_is_reported() {
-    let directory = tempfile::tempdir().unwrap().path().join("missing");
-    let Err(RunError::Io { path, source }) = solver().execute(["a"], &directory) else {
-        panic!("no error")
-    };
-    assert_eq!(path, directory);
-    assert_eq!(source.kind(), std::io::ErrorKind::NotFound);
+    let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("file"), "").unwrap();
+    for (name, kind) in [
+        ("missing", std::io::ErrorKind::NotFound),
+        ("file", std::io::ErrorKind::NotADirectory),
+    ] {
+        let directory = root.path().join(name);
+        let Err(RunError::Io { path, source }) = solver().execute(["a"], &directory) else {
+            panic!("no error")
+        };
+        assert_eq!((path, source.kind()), (directory, kind));
+    }
 }
 
 // Managed runs

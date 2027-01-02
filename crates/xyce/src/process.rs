@@ -108,7 +108,10 @@ impl Solver {
         self.interrupt.check()?;
         let directory = directory.as_ref();
         let directory = fs::metadata(directory)
-            .and_then(|_| std::path::absolute(directory))
+            .and_then(|found| match found.is_dir() {
+                true => std::path::absolute(directory),
+                false => Err(io::ErrorKind::NotADirectory.into()),
+            })
             .map_err(RunError::io(directory))?;
         let command: Vec<OsString> = [self.executable.clone().into()]
             .into_iter()
